@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Pack dist/ into release/dastresa-mvp-<version>.zip for Chrome Web Store upload.
+ * Pack dist/ into release/dastresa-chrome-<version>.zip for Chrome Web Store & GitHub Releases.
  */
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -12,7 +12,7 @@ const dist = join(root, 'dist');
 const releaseDir = join(root, 'release');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const version = pkg.version ?? '0.0.0';
-const zipName = `dastresa-mvp-${version}.zip`;
+const zipName = `dastresa-chrome-${version}.zip`;
 const zipPath = join(releaseDir, zipName);
 
 if (!existsSync(dist)) {
@@ -27,7 +27,7 @@ const isWin = process.platform === 'win32';
 try {
   if (isWin) {
     execSync(
-      `powershell -NoProfile -Command "Compress-Archive -Path '${dist}\\*' -DestinationPath '${zipPath}' -Force"`,
+      `powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; Compress-Archive -Path '${dist}\\*' -DestinationPath '${zipPath}' -Force"`,
       { stdio: 'inherit' },
     );
   } else {

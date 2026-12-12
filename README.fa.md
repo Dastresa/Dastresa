@@ -157,4 +157,4 @@ npm run dev
 
 ## مجوز
 
-[MIT](LICENSE) — Copyright (c) 2026 Najino Agency
+[MIT](LICENSE) — Copyright (c) 2026 Najino Team

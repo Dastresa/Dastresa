@@ -164,4 +164,4 @@ Full policy: [`docs/PRIVACY.md`](docs/PRIVACY.md)
 
 ## License
 
-[MIT](LICENSE) — Copyright (c) 2026 Najino Agency
+[MIT](LICENSE) — Copyright (c) 2026 Najino Team
