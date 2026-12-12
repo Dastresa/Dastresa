@@ -16,30 +16,38 @@
 
 Dastresa is an **offline-first** browser extension (Manifest V3) for **Chrome and Firefox** that adds a calm accessibility layer to any website. It helps older adults, low-vision users, and people with low digital literacy browse more independently.
 
-This is **not** a screen reader. Core reading tools (themes, zoom, reader, TTS, focus, toolbar) run **locally** — no tracking, no analytics.
+This is **not** a screen reader. Visual reading tools (themes, zoom, reader, focus, toolbar) and browser voices run **locally** — no tracking, no analytics, and no browsing history collection.
 
-**Optional:** Page Summary can call a small Dastresa backend (or your own Luma key) **only when you tap Summary**.
+**Network features (strictly functional, no tracking):**
+- **Persian Neural TTS:** Sends only the text chunks being read (or pre-buffered for smooth playback) to the configured TTS server to synthesize and download audio, then caches the audio locally in IndexedDB (SHA-256 key, no raw text stored). You can switch to **Browser voices** in Settings anytime for 100% offline speech.
+- **Page Summary (opt-in):** Calls the Dastresa Summary API (or your own Luma/Gemini key) **only when you tap Summary**.
 
 > Brand, store copy, and privacy: [`docs/BRAND.md`](docs/BRAND.md) · [`docs/STORE_LISTING.md`](docs/STORE_LISTING.md) · [`docs/PRIVACY.md`](docs/PRIVACY.md)  
 > Release steps: [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) · Firefox/AMO: [`docs/FIREFOX_RELEASE.md`](docs/FIREFOX_RELEASE.md)
 
-**Current version:** `1.2.1`
+**Current version:** `1.3.0`
 
-## MVP features
+## Features
 
 | Module | What it does |
 |--------|----------------|
-| Accessibility Toolbar | Floating, draggable, large touch targets |
+| Accessibility Toolbar | Floating, draggable, large touch targets, page-type indicator |
 | Smart Zoom | Text size and reading spacing |
 | Themes | Opt-in dark / light / high-contrast looks |
-| Reader Mode | Cleaner article view (Readability) |
-| Text To Speech | Browser voices with paragraph highlight |
-| Reading Focus | Dim distractions, ruler, high-visibility cursor |
-| Page Summary | One-tap page summary (free daily quota or optional Luma key) |
-| Settings | Persian / English · per-site disable · on-device storage |
+| Reader Mode | Cleaner article view (Readability) with heading TOC |
+| Text To Speech | Persian neural voice (lookahead pipeline, mixed-language English switching, silence trimming, IndexedDB cache) or offline browser voices, with line/selection highlight |
+| Reading Focus | Dim distractions, reading ruler, high-visibility cursor |
+| Page Summary | One-tap page summary (free daily quota or optional Luma / Gemini key) |
+| Settings & Profiles | Persian / English · accessibility profiles · per-site disable · on-device storage |
 | Onboarding | Short welcome tour after install |
 
 **Safe defaults:** off until you Enable · Normal (browser) look · does not rewrite pages on install.
+
+### Persian Neural TTS (transparency & privacy)
+
+- **What is sent:** Only the text excerpt being read (plus upcoming lines buffered ahead or prewarmed when you open the toolbar / enable auto-read) is sent to the configured TTS endpoint solely to synthesize and download audio.
+- **Local cache:** Synthesized audio is cached locally in the extension's **IndexedDB** using a one-way **SHA-256** hash of `(text + TTS parameters)` (max 500 entries / 50 MB / 30-day TTL). Raw page text is **not** stored in the cache.
+- **Offline option:** Switch **Speech engine → Browser voices** in Settings at any time to keep 100% of speech synthesis on-device.
 
 ### Page Summary (opt-in)
 
@@ -84,7 +92,9 @@ npm run pack:mvp        # Chrome Web Store → release/dastresa-mvp-<version>.zi
 npm run pack:firefox    # AMO → release/dastresa-firefox-<version>.zip
 ```
 
-Development watch mode:
+### Local Persian TTS configuration (optional)
+
+Copy `.env.example` to `.env.local` (gitignored) and set `VITE_PERSIAN_TTS_URL`, `VITE_PERSIAN_TTS_USER`, and `VITE_PERSIAN_TTS_PASS` before `npm run build` (or configure overrides in extension `secrets` storage). Without it, TTS falls back to on-device browser voices.
 
 ```bash
 npm run dev
@@ -119,13 +129,13 @@ After deploy, point that constant at your Worker URL.
 
 ## Privacy
 
-- No analytics or telemetry
-- Settings and optional API keys stay on device (`chrome.storage.local`)
-- Accessibility features do not need the network
-- **Page Summary only:** when you tap Summary, page text goes to the free Dastresa backend **or** (if configured) Luma with your key
-- Free tier is rate-limited; own Luma key is optional for more usage
+- No analytics, ad trackers, or browsing-history logging
+- Settings, profiles, and optional API keys stay on device (`chrome.storage.local`)
+- Visual reading tools and browser voices run 100% locally without network calls
+- **Persian Neural TTS:** sends only the text chunks being read (or pre-buffered for smooth playback) to the configured TTS endpoint to synthesize audio, and caches audio locally in **IndexedDB** via a one-way `SHA-256` hash (no raw text stored in cache)
+- **Page Summary (opt-in):** only when you tap Summary, page text goes to the free Dastresa Summary API **or** (if configured) Luma/Gemini with your key
 
-Full policy: [`docs/PRIVACY.md`](docs/PRIVACY.md) *(update store privacy copy before release if Summary ships publicly)*
+Full policy: [`docs/PRIVACY.md`](docs/PRIVACY.md)
 
 ## Architecture notes
 
@@ -147,9 +157,10 @@ Full policy: [`docs/PRIVACY.md`](docs/PRIVACY.md) *(update store privacy copy be
 | [`../Dastresa-Summary-API/README.md`](../Dastresa-Summary-API/README.md) | Summary API (standalone) |
 | [`src/features/page-summary/README.md`](src/features/page-summary/README.md) | Page Summary feature |
 
-## Publisher
+## Website & Publisher
 
-Made by **[Najino Group](https://najino.com/)** — Digital Agency · [najino.com](https://najino.com/)
+- Website: **[dastresa.ir](https://dastresa.ir/)**
+- Made by **[Najino Group](https://najino.com/)** — Digital Agency · [najino.com](https://najino.com/)
 
 ## License
 

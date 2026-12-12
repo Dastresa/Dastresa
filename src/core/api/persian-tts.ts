@@ -3,33 +3,55 @@
  * Network calls must run from the extension background (auth cookies).
  */
 
+const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
+
 export const PERSIAN_TTS = {
-  BASE_URL: 'http://185.243.48.122:7860',
+  BASE_URL: (env.VITE_PERSIAN_TTS_URL ?? '').trim().replace(/\/+$/, ''),
   SYNTHESIZE_PATH: '/gradio_api/call/synthesize',
   LOGIN_PATH: '/login',
-  /** Defaults for Najino private endpoint — overridable via secrets. */
-  DEFAULT_USERNAME: 'farsi',
-  DEFAULT_PASSWORD: 'VrtLq4J4G2fIt6zwfX9r',
+  /** Optional build-time defaults via Vite env (.env.local); never hardcode secrets. */
+  DEFAULT_USERNAME: (env.VITE_PERSIAN_TTS_USER ?? '').trim(),
+  DEFAULT_PASSWORD: (env.VITE_PERSIAN_TTS_PASS ?? '').trim(),
   DEFAULTS: {
     temperature: 0.3,
     eosThreshold: -2.0,
     maxTokens: 18,
     voiceSec: 5.0,
-    joinSec: 0.15,
-    pauseSec: 0.3,
+    joinSec: 0.08,
+    pauseSec: 0.12,
   },
 } as const;
 
 export type PersianTtsAuth = {
+  baseUrl?: string;
   username: string;
   password: string;
+};
+
+export type PersianTtsTimings = {
+  loginMs: number;
+  callMs: number;
+  pollMs: number;
+  downloadMs: number;
+  encodeMs: number;
+  totalMs: number;
+  cacheHit?: boolean;
 };
 
 export type PersianTtsResult = {
   /** data:audio/wav;base64,... for content-script playback */
   dataUrl: string;
   meta?: string;
+  timings?: PersianTtsTimings;
 };
+
+/** Pure helper: Real-Time Factor = synthesis time (sec) / audio duration (sec). */
+export function computeRtf(totalMs: number, audioDurationSec: number): number {
+  if (!Number.isFinite(totalMs) || !Number.isFinite(audioDurationSec) || audioDurationSec <= 0) {
+    return 0;
+  }
+  return Math.max(0, totalMs) / 1000 / audioDurationSec;
+}
 
 const REQUEST_TIMEOUT_MS = 25_000;
 
@@ -53,14 +75,14 @@ let loggedInAt = 0;
  * Browsers forbid setting/reading the Cookie header from fetch, so we rely on the
  * browser cookie jar (credentials: 'include' + host permission) instead.
  */
-async function login(auth: PersianTtsAuth): Promise<void> {
+async function login(baseUrl: string, auth: PersianTtsAuth): Promise<void> {
   if (loggedInAt && Date.now() - loggedInAt < 25 * 60 * 1000) return;
 
   const body = new URLSearchParams({
     username: auth.username,
     password: auth.password,
   });
-  const res = await fetchWithTimeout(`${PERSIAN_TTS.BASE_URL}${PERSIAN_TTS.LOGIN_PATH}`, {
+  const res = await fetchWithTimeout(`${baseUrl}${PERSIAN_TTS.LOGIN_PATH}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -72,10 +94,10 @@ async function login(auth: PersianTtsAuth): Promise<void> {
   loggedInAt = Date.now();
 }
 
-function parseCompletePayload(streamText: string): {
+function tryParseCompletePayload(streamText: string): {
   url?: string;
   meta?: string;
-} {
+} | null {
   const blocks = streamText.split('\n\n');
   for (const block of blocks) {
     if (!block.includes('event: complete')) continue;
@@ -89,43 +111,90 @@ function parseCompletePayload(streamText: string): {
     const meta = typeof parsed[1] === 'string' ? parsed[1] : undefined;
     return { url: file?.url, meta };
   }
-  throw new Error('persian_tts_no_audio');
+  return null;
 }
 
-async function waitForAudioUrl(eventId: string): Promise<{ url: string; meta?: string }> {
-  const res = await fetchWithTimeout(
-    `${PERSIAN_TTS.BASE_URL}${PERSIAN_TTS.SYNTHESIZE_PATH}/${eventId}`,
-    {
-      credentials: 'include',
-    },
-  );
+async function waitForAudioUrl(
+  baseUrl: string,
+  eventId: string,
+): Promise<{ url: string; meta?: string }> {
+  const res = await fetchWithTimeout(`${baseUrl}${PERSIAN_TTS.SYNTHESIZE_PATH}/${eventId}`, {
+    credentials: 'include',
+  });
   if (!res.ok) {
     throw new Error(`persian_tts_poll_${res.status}`);
   }
-  const text = await res.text();
-  const { url, meta } = parseCompletePayload(text);
-  if (!url) throw new Error('persian_tts_no_audio');
-  return { url, meta };
+  if (res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value) {
+          buffer += decoder.decode(value, { stream: true });
+          const parsed = tryParseCompletePayload(buffer);
+          if (parsed) {
+            if (!parsed.url) throw new Error('persian_tts_no_audio');
+            void reader.cancel().catch(() => undefined);
+            return { url: parsed.url, meta: parsed.meta };
+          }
+        }
+        if (done) break;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    const text = await res.text();
+    const parsed = tryParseCompletePayload(text);
+    if (parsed?.url) return { url: parsed.url, meta: parsed.meta };
+  }
+  throw new Error('persian_tts_no_audio');
 }
 
-async function audioUrlToDataUrl(url: string): Promise<string> {
-  const res = await fetchWithTimeout(url, { credentials: 'include' });
-  if (!res.ok) throw new Error(`persian_tts_audio_${res.status}`);
-  const buf = await res.arrayBuffer();
-  const bytes = new Uint8Array(buf);
+export function encodeBytesToDataUrl(bytes: Uint8Array, mime: string): string {
   let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
-  const b64 = btoa(binary);
+  return `data:${mime || 'audio/wav'};base64,${btoa(binary)}`;
+}
+
+export function decodeDataUrlToBytes(dataUrl: string): { bytes: Uint8Array; mime: string } | null {
+  const match = /^data:([^;,]+)?(?:;base64)?,(.*)$/i.exec(dataUrl);
+  if (!match) return null;
+  const mime = match[1] || 'audio/wav';
+  const bin = atob(match[2] ?? '');
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return { bytes, mime };
+}
+
+async function downloadAndEncodeAudio(
+  url: string,
+): Promise<{ dataUrl: string; downloadMs: number; encodeMs: number }> {
+  const tDownload = performance.now();
+  const res = await fetchWithTimeout(url, { credentials: 'include' });
+  if (!res.ok) throw new Error(`persian_tts_audio_${res.status}`);
+  const buf = await res.arrayBuffer();
+  const downloadMs = Math.round(performance.now() - tDownload);
+
+  const tEncode = performance.now();
+  const bytes = new Uint8Array(buf);
   const mime = res.headers.get('content-type') || 'audio/wav';
-  return `data:${mime};base64,${b64}`;
+  const dataUrl = encodeBytesToDataUrl(bytes, mime);
+  const encodeMs = Math.round(performance.now() - tEncode);
+  return { dataUrl, downloadMs, encodeMs };
 }
 
 export async function synthesizePersianSpeech(
   text: string,
   auth: PersianTtsAuth = {
+    baseUrl: PERSIAN_TTS.BASE_URL,
     username: PERSIAN_TTS.DEFAULT_USERNAME,
     password: PERSIAN_TTS.DEFAULT_PASSWORD,
   },
@@ -133,7 +202,15 @@ export async function synthesizePersianSpeech(
   const trimmed = text.trim();
   if (!trimmed) throw new Error('persian_tts_empty');
 
-  await login(auth);
+  const baseUrl = (auth.baseUrl ?? PERSIAN_TTS.BASE_URL).trim().replace(/\/+$/, '');
+  if (!baseUrl) throw new Error('persian_tts_not_configured');
+  if (!auth.username || !auth.password) throw new Error('persian_tts_missing_credentials');
+
+  const tTotal = performance.now();
+  const tLogin = performance.now();
+  await login(baseUrl, auth);
+  let loginMs = Math.round(performance.now() - tLogin);
+
   const d = PERSIAN_TTS.DEFAULTS;
   const payload = {
     data: [
@@ -148,7 +225,8 @@ export async function synthesizePersianSpeech(
     ],
   };
 
-  let call = await fetchWithTimeout(`${PERSIAN_TTS.BASE_URL}${PERSIAN_TTS.SYNTHESIZE_PATH}`, {
+  const tCall = performance.now();
+  let call = await fetchWithTimeout(`${baseUrl}${PERSIAN_TTS.SYNTHESIZE_PATH}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -157,14 +235,17 @@ export async function synthesizePersianSpeech(
 
   if (call.status === 401 || call.status === 403) {
     loggedInAt = 0;
-    await login(auth);
-    call = await fetchWithTimeout(`${PERSIAN_TTS.BASE_URL}${PERSIAN_TTS.SYNTHESIZE_PATH}`, {
+    const tRelogin = performance.now();
+    await login(baseUrl, auth);
+    loginMs += Math.round(performance.now() - tRelogin);
+    call = await fetchWithTimeout(`${baseUrl}${PERSIAN_TTS.SYNTHESIZE_PATH}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       credentials: 'include',
     });
   }
+  const callMs = Math.round(performance.now() - tCall);
 
   if (!call.ok) {
     throw new Error(`persian_tts_call_${call.status}`);
@@ -173,56 +254,37 @@ export async function synthesizePersianSpeech(
   const json = (await call.json()) as { event_id?: string };
   if (!json.event_id) throw new Error('persian_tts_no_event');
 
-  const { url, meta } = await waitForAudioUrl(json.event_id);
-  const dataUrl = await audioUrlToDataUrl(url);
-  return { dataUrl, meta };
+  const tPoll = performance.now();
+  const { url, meta } = await waitForAudioUrl(baseUrl, json.event_id);
+  const pollMs = Math.round(performance.now() - tPoll);
+
+  const { dataUrl, downloadMs, encodeMs } = await downloadAndEncodeAudio(url);
+  const totalMs = Math.round(performance.now() - tTotal);
+  return {
+    dataUrl,
+    meta,
+    timings: { loginMs, callMs, pollMs, downloadMs, encodeMs, totalMs },
+  };
 }
 
-export type SpeechSegment = {
-  text: string;
-  lang: 'fa' | 'en';
-};
+import {
+  prepareTextForTts,
+  type PrepareTextOptions,
+  type SpeechSegment,
+} from '@/core/api/tts-text';
 
-const LATIN_PHRASE_RE =
-  /[A-Za-z0-9'’.:+\-/]*[A-Za-z][A-Za-z0-9'’.:+\-/]*(?:\s+[A-Za-z0-9'’.:+\-/]*[A-Za-z0-9][A-Za-z0-9'’.:+\-/]*)*/g;
+export type { LatinPolicy, PrepareTextOptions, SpeechSegment } from '@/core/api/tts-text';
+export { LATIN_TO_FA, prepareTextForTts } from '@/core/api/tts-text';
 
 /**
- * Split a mixed Persian/English string into ordered speech segments so
- * English words/titles inside Persian paragraphs are spoken by an English voice.
+ * Split a mixed Persian/English string into ordered speech segments.
+ * Defaults to `short-inline` so short Latin terms (< 3 words) stay in Persian.
  */
-export function splitMixedLanguageSegments(text: string): SpeechSegment[] {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (!clean) return [];
-  if (!/[\u0600-\u06FF]/.test(clean)) {
-    return [{ text: clean, lang: 'en' }];
-  }
-
-  const segments: SpeechSegment[] = [];
-  let cursor = 0;
-  for (const match of clean.matchAll(LATIN_PHRASE_RE)) {
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
-    if (start > cursor) {
-      const before = clean.slice(cursor, start).trim();
-      if (before && /[\p{L}\p{N}]/u.test(before)) {
-        segments.push({ text: before, lang: 'fa' });
-      }
-    }
-    const enPart = match[0].replace(/^[\s.,:;!?]+|[\s.,:;!?]+$/g, '').trim();
-    if (enPart && /[A-Za-z]/.test(enPart)) {
-      segments.push({ text: enPart, lang: 'en' });
-    }
-    cursor = end;
-  }
-
-  if (cursor < clean.length) {
-    const tail = clean.slice(cursor).trim();
-    if (tail && /[\p{L}\p{N}]/u.test(tail)) {
-      segments.push({ text: tail, lang: 'fa' });
-    }
-  }
-
-  return segments.length > 0 ? segments : [{ text: clean, lang: 'fa' }];
+export function splitMixedLanguageSegments(
+  text: string,
+  options?: PrepareTextOptions,
+): SpeechSegment[] {
+  return prepareTextForTts(text, options);
 }
 
 function splitLongLine(line: string, maxLen: number): string[] {

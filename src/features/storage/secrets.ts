@@ -7,7 +7,8 @@ export type DastresaSecrets = {
   geminiApiKey?: string;
   /** @deprecated migrated to lumaApiKey */
   summaryApiKey?: string;
-  /** Optional override for private Persian TTS Gradio auth */
+  /** Optional override for private Persian TTS Gradio auth & URL */
+  persianTtsUrl?: string;
   persianTtsUsername?: string;
   persianTtsPassword?: string;
 };
@@ -23,6 +24,10 @@ export async function readSecrets(): Promise<DastresaSecrets> {
       (typeof data.summaryApiKey === 'string' && data.summaryApiKey.trim()) ||
       undefined;
     const gemini = (typeof data.geminiApiKey === 'string' && data.geminiApiKey.trim()) || undefined;
+    const persianTtsUrl =
+      typeof data.persianTtsUrl === 'string' && data.persianTtsUrl.trim()
+        ? data.persianTtsUrl.trim()
+        : undefined;
     const persianTtsUsername =
       typeof data.persianTtsUsername === 'string' && data.persianTtsUsername.trim()
         ? data.persianTtsUsername.trim()
@@ -34,6 +39,7 @@ export async function readSecrets(): Promise<DastresaSecrets> {
     return {
       lumaApiKey: luma,
       geminiApiKey: gemini,
+      persianTtsUrl,
       persianTtsUsername,
       persianTtsPassword,
     };
@@ -56,6 +62,9 @@ export async function writeSecrets(partial: DastresaSecrets): Promise<DastresaSe
     next.geminiApiKey = partial.geminiApiKey.trim() || undefined;
   }
 
+  if (partial.persianTtsUrl !== undefined) {
+    next.persianTtsUrl = partial.persianTtsUrl.trim() || undefined;
+  }
   if (partial.persianTtsUsername !== undefined) {
     next.persianTtsUsername = partial.persianTtsUsername.trim() || undefined;
   }

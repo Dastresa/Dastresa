@@ -25,16 +25,21 @@ export function selectionToParagraphs(text: string): string[] {
 export class SelectionCapture {
   private cached = '';
   private listening = false;
-  private readonly onSave = (): void => {
+  private captureLiveSelection(): string {
     const sel = this.doc.getSelection?.() ?? this.win.getSelection();
-    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
-    // Ignore selections that live entirely inside our Shadow DOM hosts.
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return '';
     const anchor = sel.anchorNode;
-    if (anchor && this.isInsideExtensionUi(anchor)) return;
+    if (anchor && this.isInsideExtensionUi(anchor)) return '';
     const raw = sel.toString().replace(/\r\n?/g, '\n').trim();
     if (raw.replace(/\s+/g, ' ').trim().length >= MIN_SELECTION_CHARS) {
-      this.cached = raw;
+      return raw;
     }
+    return '';
+  }
+
+  private readonly onSave = (): void => {
+    const captured = this.captureLiveSelection();
+    if (captured) this.cached = captured;
   };
 
   /** Plain page click (not a drag-select) clears the cached range so "read" returns to full page. */
@@ -56,6 +61,7 @@ export class SelectionCapture {
   start(): void {
     if (this.listening) return;
     this.doc.addEventListener('mouseup', this.onSave, true);
+    this.doc.addEventListener('pointerup', this.onSave, true);
     this.doc.addEventListener('keyup', this.onSave, true);
     this.doc.addEventListener('selectionchange', this.onSave);
     this.doc.addEventListener('click', this.onPageClick, true);
@@ -65,20 +71,26 @@ export class SelectionCapture {
   stop(): void {
     if (!this.listening) return;
     this.doc.removeEventListener('mouseup', this.onSave, true);
+    this.doc.removeEventListener('pointerup', this.onSave, true);
     this.doc.removeEventListener('keyup', this.onSave, true);
     this.doc.removeEventListener('selectionchange', this.onSave);
     this.doc.removeEventListener('click', this.onPageClick, true);
     this.listening = false;
   }
 
-  /** Current cached selection text (may outlive a collapsed DOM selection). */
+  /** Current live DOM selection if present, otherwise falls back to cached selection. */
   peek(): string {
+    const live = this.captureLiveSelection();
+    if (live) {
+      this.cached = live;
+      return live;
+    }
     return this.cached;
   }
 
-  /** Paragraphs from the cache; empty when nothing useful was selected. */
+  /** Paragraphs from the cache or live selection; empty when nothing useful was selected. */
   paragraphs(): string[] {
-    return selectionToParagraphs(this.cached);
+    return selectionToParagraphs(this.peek());
   }
 
   clear(): void {

@@ -2,7 +2,13 @@
  * Dastresa MV3 service worker — lean coordinator only.
  */
 
-import { PERSIAN_TTS, synthesizePersianSpeech } from '@/core/api/persian-tts';
+import {
+  decodeDataUrlToBytes,
+  encodeBytesToDataUrl,
+  PERSIAN_TTS,
+  synthesizePersianSpeech,
+} from '@/core/api/persian-tts';
+import { computeTtsCacheKey, TtsAudioCache } from '@/background/tts-cache';
 import { GEMINI_API, LUMA_API, ONBOARDING_VERSION, STORAGE_KEYS } from '@/core/constants';
 import { parseSettings } from '@/core/settings';
 import type { OnboardingState } from '@/features/onboarding/onboarding-storage';
@@ -12,6 +18,8 @@ import {
   summarizeWithLuma,
 } from '@/features/page-summary/luma-client';
 import { readSecrets } from '@/features/storage/secrets';
+
+const ttsCache = new TtsAudioCache();
 
 async function seedOnboardingOnInstall(): Promise<void> {
   const initial: OnboardingState = {
@@ -47,6 +55,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     sendResponse({ ok: true, version: '1.1.1' });
     return true;
   }
+  if (message?.type === 'dastresa-tts-clear-cache') {
+    void (async () => {
+      await ttsCache.clear();
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
   if (message?.type === 'dastresa-persian-tts') {
     void (async () => {
       try {
@@ -55,12 +70,47 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           sendResponse({ ok: false, error: 'persian_tts_empty' });
           return;
         }
+        const cacheKey = await computeTtsCacheKey(text, PERSIAN_TTS.DEFAULTS).catch(() => '');
+        if (cacheKey) {
+          const hit = await ttsCache.get(cacheKey);
+          if (hit) {
+            const tEncode = performance.now();
+            const dataUrl = encodeBytesToDataUrl(new Uint8Array(hit.bytes), hit.mime);
+            const encodeMs = Math.round(performance.now() - tEncode);
+            sendResponse({
+              ok: true,
+              dataUrl,
+              timings: {
+                loginMs: 0,
+                callMs: 0,
+                pollMs: 0,
+                downloadMs: 0,
+                encodeMs,
+                totalMs: encodeMs,
+                cacheHit: true,
+              },
+            });
+            return;
+          }
+        }
         const secrets = await readSecrets();
         const result = await synthesizePersianSpeech(text, {
+          baseUrl: secrets.persianTtsUrl?.trim() || PERSIAN_TTS.BASE_URL,
           username: secrets.persianTtsUsername?.trim() || PERSIAN_TTS.DEFAULT_USERNAME,
           password: secrets.persianTtsPassword?.trim() || PERSIAN_TTS.DEFAULT_PASSWORD,
         });
-        sendResponse({ ok: true, dataUrl: result.dataUrl, meta: result.meta });
+        if (cacheKey) {
+          const decoded = decodeDataUrlToBytes(result.dataUrl);
+          if (decoded) {
+            void ttsCache.put(cacheKey, decoded.bytes.slice().buffer, decoded.mime);
+          }
+        }
+        sendResponse({
+          ok: true,
+          dataUrl: result.dataUrl,
+          meta: result.meta,
+          timings: result.timings,
+        });
       } catch (error) {
         sendResponse({
           ok: false,

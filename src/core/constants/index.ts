@@ -44,6 +44,7 @@ export const EVENTS = {
   SETTINGS_CHANGED: 'settings:changed',
   TOOLBAR_COMMAND: 'toolbar:command',
   TOOLBAR_MOVED: 'toolbar:moved',
+  TOOLBAR_OPENED: 'toolbar:opened',
   EXTENSION_EXITED: 'extension:exited',
   EXTENSION_ACTIVATED: 'extension:activated',
   READER_ACTIVATED: 'reader:activated',

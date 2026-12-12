@@ -207,6 +207,9 @@ export class ToolbarFeature implements IFeature {
           this.pos = { x: nx, y: ny };
           this.ctx?.bus.emit(EVENTS.TOOLBAR_MOVED, { x: nx, y: ny });
         }}
+        onOpened={() => {
+          this.ctx?.bus.emit(EVENTS.TOOLBAR_OPENED, undefined);
+        }}
       />,
     );
   }

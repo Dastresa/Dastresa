@@ -27,6 +27,7 @@ export type EventMap = {
       | 'reset';
   };
   'toolbar:moved': { x: number; y: number };
+  'toolbar:opened': undefined;
   'extension:exited': undefined;
   'extension:activated': undefined;
   'reader:activated': undefined;

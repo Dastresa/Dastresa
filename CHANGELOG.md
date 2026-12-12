@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 — Persian Neural TTS & Gapless Reading — 2026-12-12
+
+### Text-to-Speech & Audio Pipeline
+- **Persian Neural TTS integration** with configurable endpoint and credentials via `.env.local` / `secrets` storage (no hardcoded secrets)
+- **Time-based lookahead pipeline (`TtsPipeline`)** with `TARGET_AHEAD_SEC` prefetching, `AudioContext` gapless scheduling, and leading/trailing silence trimming
+- **Mixed Persian/English chunking (`tts-text.ts`)** keeping short Latin terms inline and routing longer English phrases to browser `SpeechSynthesis`
+- **Persistent IndexedDB LRU audio cache** (`sha256` key, no raw text stored, 500 entries / 50 MB / 30-day TTL) + smart prewarm on toolbar open
+- **Reliable live selection reading** preserving highlighted text across toolbar clicks and reading line-by-line
+
+### Docs & Transparency
+- Updated `README.md`, `README.fa.md`, and `docs/PRIVACY.md` for `1.3.0`, Firefox support, and transparent TTS/Summary server usage
+
 ## 1.2.1 — Accessible Chrome — 2026-09-19
 
 ### UI chrome (light / dark)

@@ -42,4 +42,17 @@ describe('selectionToParagraphs', () => {
     expect(capture.paragraphs()).toEqual(['متن انتخاب شده برای تست']);
     capture.stop();
   });
+
+  it('captures live DOM selection even if text was selected before listening started', () => {
+    document.body.innerHTML = `<p id="pre">متن انتخاب شده قبل از فعال‌سازی</p>`;
+    const p = document.getElementById('pre')!;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    const capture = new SelectionCapture(document, window);
+    expect(capture.paragraphs()).toEqual(['متن انتخاب شده قبل از فعال‌سازی']);
+  });
 });

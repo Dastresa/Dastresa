@@ -1,14 +1,14 @@
 # Privacy Policy — Dastresa
 
-**Effective date:** 2026-07-21  
-**Product:** Dastresa Chrome extension (Manifest V3)  
-**Publisher:** Najino Agency  
+**Effective date:** 2026-12-12  
+**Product:** Dastresa browser extension (Chrome & Firefox, Manifest V3)  
+**Publisher:** Najino Agency ([dastresa.ir](https://dastresa.ir/))  
 
 This policy describes how Dastresa handles information. It is written for Chrome Web Store compliance and for users who need plain language.
 
 ## Summary
 
-Dastresa is an **offline accessibility tool**. It does **not** collect personal browsing data, does **not** sell data, and does **not** send page content to remote servers.
+Dastresa is an **offline-first accessibility tool**. It does **not** collect personal browsing data, does **not** track or log the websites you visit, and does **not** sell data. Visual reading tools and browser speech run entirely on your device; when you use **Persian Neural TTS** or **Page Summary**, only the specific text excerpt you choose to read or summarize is sent to generate the audio or summary.
 
 ## What Dastresa does
 
@@ -31,11 +31,15 @@ Settings are saved with Chrome’s `chrome.storage.local`, for example:
 - Sites you chose to disable
 - Language (Persian / English)
 
-This data stays on your device unless you sync Chrome settings through your own Google account (that sync is controlled by Google Chrome, not by Dastresa servers — Dastresa has none).
+This data stays on your device unless you sync browser settings through your own browser account (controlled by your browser vendor, not by Dastresa).
 
-## Optional Persian neural speech
+## Persian Neural Speech (TTS) & Local Audio Cache
 
-When **Speech engine** is set to the Persian neural voice (default), short excerpts of page text you choose to hear are sent to a private Najino TTS server to generate audio, then played locally. You can switch to **Browser voices** anytime (fully on-device, no network).
+When **Speech engine** is set to the Persian neural voice (default when configured), short excerpts of page text you choose to hear (along with upcoming lines pre-buffered for gapless playback when reading or opening the toolbar / enabling auto-read) are sent to the configured TTS server strictly to synthesize and download audio, then played locally.
+
+- **Local audio cache:** Synthesized audio bytes are cached locally in the extension's background **IndexedDB** using a one-way **SHA-256** hash of `(text + TTS parameters)` (up to 500 entries / 50 MB / 30-day TTL). **Raw page text is not stored in this cache.**
+- **No profiling or tracking:** Requests are used solely to return synthesized audio and are not tied to user accounts or browsing history.
+- **Offline mode:** You can switch **Speech engine** to **Browser voices** anytime (100% on-device, zero network requests).
 
 ## What we do not collect
 
@@ -57,7 +61,7 @@ Dastresa’s extension code does **not**:
 
 ## Third parties
 
-Dastresa does not embed third-party analytics SDKs. Speech uses the voices already installed in your operating system / browser.
+Dastresa does not embed third-party analytics or advertising SDKs. Browser speech uses voices installed in your OS/browser; if you configure your own Luma or Gemini API key for Page Summary, summary requests go directly to that provider using your key.
 
 ## Children’s privacy
 

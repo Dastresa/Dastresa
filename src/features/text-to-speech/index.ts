@@ -2,10 +2,16 @@ import type { FeatureContext, IFeature, ISpeechEngine, SpeechState } from '@/cor
 import { EVENTS, FEATURE_IDS, STORAGE_KEYS } from '@/core/constants';
 import {
   chunkTextForTts,
+  computeRtf,
   splitFastFirstChunk,
   splitMixedLanguageSegments,
-  type SpeechSegment,
+  type PersianTtsTimings,
 } from '@/core/api/persian-tts';
+import {
+  TARGET_AHEAD_SEC,
+  TtsPipeline,
+  type TtsPipelineItem,
+} from '@/features/text-to-speech/pipeline';
 import { parseSettings, type SpeechSettings } from '@/core/settings';
 import {
   clearSpeechHighlight,
@@ -16,7 +22,8 @@ import {
 import { collectArticleParagraphs } from '@/features/text-to-speech/page-text';
 import { SelectionCapture } from '@/features/text-to-speech/selection';
 
-type SynthResponse = { ok: true; dataUrl: string } | { ok: false; error?: string };
+type SynthResponse =
+  { ok: true; dataUrl: string; timings?: PersianTtsTimings } | { ok: false; error?: string };
 
 export type SpeechNoticeCode =
   | 'speechLoading'
@@ -34,7 +41,9 @@ function isExtensionContextInvalidated(error: unknown): boolean {
   return /extension context invalidated/i.test(msg) || !chrome.runtime?.id;
 }
 
-async function requestPersianAudio(text: string): Promise<string> {
+type PersianAudioPayload = { dataUrl: string; timings?: PersianTtsTimings };
+
+async function requestPersianAudio(text: string): Promise<PersianAudioPayload> {
   if (!chrome.runtime?.id) {
     throw new Error('Extension context invalidated.');
   }
@@ -55,10 +64,56 @@ async function requestPersianAudio(text: string): Promise<string> {
       response && 'error' in response ? String(response.error) : 'persian_tts_failed',
     );
   }
-  return response.dataUrl;
+  return { dataUrl: response.dataUrl, timings: response.timings };
 }
 
-const PREFETCH_AHEAD = 4;
+const SILENCE_THRESHOLD = 0.008;
+const SILENCE_PAD_SEC = 0.015;
+export const TTS_DEBUG = false;
+
+function trimAudioBufferSilence(ctx: AudioContext, buffer: AudioBuffer): AudioBuffer {
+  if (
+    typeof ctx.createBuffer !== 'function' ||
+    buffer.length === 0 ||
+    buffer.numberOfChannels === 0
+  ) {
+    return buffer;
+  }
+  const channels = buffer.numberOfChannels;
+  const len = buffer.length;
+  let first = len;
+  let last = -1;
+
+  for (let c = 0; c < channels; c += 1) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < len; i += 1) {
+      if (Math.abs(data[i]!) > SILENCE_THRESHOLD) {
+        if (i < first) first = i;
+        break;
+      }
+    }
+    for (let i = len - 1; i >= 0; i -= 1) {
+      if (Math.abs(data[i]!) > SILENCE_THRESHOLD) {
+        if (i > last) last = i;
+        break;
+      }
+    }
+  }
+
+  if (last <= first) return buffer;
+  const pad = Math.floor(buffer.sampleRate * SILENCE_PAD_SEC);
+  const start = Math.max(0, first - pad);
+  const end = Math.min(len, last + pad + 1);
+  const trimmedLen = end - start;
+  // Skip copying if less than 40ms would be trimmed.
+  if (trimmedLen >= len - Math.floor(buffer.sampleRate * 0.04)) return buffer;
+
+  const out = ctx.createBuffer(channels, trimmedLen, buffer.sampleRate);
+  for (let c = 0; c < channels; c += 1) {
+    out.copyToChannel(buffer.getChannelData(c).subarray(start, end), c);
+  }
+  return out;
+}
 
 export class SpeechEngine implements ISpeechEngine {
   private state: SpeechState = 'idle';
@@ -78,10 +133,9 @@ export class SpeechEngine implements ISpeechEngine {
   private bufferSource: AudioBufferSourceNode | null = null;
   private cancelled = false;
   private runId = 0;
-  private bufferCache = new Map<string, Promise<AudioBuffer>>();
-  private prewarmedDataUrls = new Map<string, Promise<string>>();
-  private prefetchQueue: string[] = [];
-  private prefetchWorkerRunning = false;
+  private prewarmRunId = 0;
+  private pipeline: TtsPipeline | null = null;
+  private nextPlayTime = 0;
 
   constructor(
     private readonly synth: SpeechSynthesis,
@@ -97,11 +151,12 @@ export class SpeechEngine implements ISpeechEngine {
   }
 
   async play(paragraphs: string[] = this.paragraphs): Promise<void> {
+    this.prewarmRunId += 1;
     const myRun = ++this.runId;
     this.cancelled = false;
-    this.bufferCache.clear();
-    this.prefetchQueue = [];
-    this.prefetchWorkerRunning = false;
+    this.pipeline?.cancel();
+    this.pipeline = null;
+    this.nextPlayTime = 0;
     this.stopPlaybackOnly();
     const rawChunks = paragraphs
       .flatMap((p) => chunkTextForTts(p))
@@ -184,11 +239,12 @@ export class SpeechEngine implements ISpeechEngine {
   }
 
   stop(): void {
+    this.prewarmRunId += 1;
     this.runId += 1;
     this.cancelled = true;
-    this.bufferCache.clear();
-    this.prefetchQueue = [];
-    this.prefetchWorkerRunning = false;
+    this.pipeline?.cancel();
+    this.pipeline = null;
+    this.nextPlayTime = 0;
     this.stopPlaybackOnly();
     this.index = 0;
     clearSpeechHighlight(this.doc);
@@ -263,33 +319,75 @@ export class SpeechEngine implements ISpeechEngine {
     return this.audioCtx;
   }
 
-  /** Pre-fetch raw audio dataUrl without touching AudioContext (safe before user gesture). */
+  /**
+   * Pre-synthesize the first several Persian chunks (up to TARGET_AHEAD_SEC)
+   * into the background IndexedDB cache before the user clicks Read.
+   */
   prewarm(paragraphs: string[]): void {
     if (this.settings.provider !== 'persian-server') return;
+    const myPrewarm = ++this.prewarmRunId;
     const chunks = splitFastFirstChunk(
       paragraphs.flatMap((p) => chunkTextForTts(p)).filter((p) => p.trim().length > 0),
     );
-    const first = chunks[0];
-    if (!first) return;
-    const fa = splitMixedLanguageSegments(first).find((s) => s.lang === 'fa')?.text;
-    if (!fa || this.prewarmedDataUrls.has(fa)) return;
-    const p = requestPersianAudio(fa);
-    p.catch(() => undefined);
-    this.prewarmedDataUrls.set(fa, p);
+    const EST_CHARS_PER_SEC = 12;
+    const maxChars = TARGET_AHEAD_SEC * EST_CHARS_PER_SEC;
+    const targets: string[] = [];
+    let totalChars = 0;
+
+    for (const chunk of chunks) {
+      for (const seg of splitMixedLanguageSegments(chunk)) {
+        if (seg.lang !== 'fa') continue;
+        targets.push(seg.text);
+        totalChars += seg.text.length;
+        if (totalChars >= maxChars) break;
+      }
+      if (totalChars >= maxChars) break;
+    }
+    if (targets.length === 0) return;
+
+    void (async () => {
+      for (const text of targets) {
+        if (myPrewarm !== this.prewarmRunId || this.state !== 'idle') break;
+        try {
+          await requestPersianAudio(text);
+        } catch {
+          // Best-effort prewarm; stop on transient failure.
+          break;
+        }
+      }
+    })();
   }
 
-  private async fetchAndDecodeAudio(text: string, myRun: number): Promise<AudioBuffer> {
+  private async decodeAudioPayload(
+    raw: ArrayBuffer | string,
+    text: string,
+    myRun: number,
+    timings?: PersianTtsTimings,
+  ): Promise<AudioBuffer> {
     const ctx = await this.ensureAudioContext();
-    const prewarmed = this.prewarmedDataUrls.get(text);
-    if (prewarmed) this.prewarmedDataUrls.delete(text);
-    const dataUrl = await (prewarmed ?? requestPersianAudio(text));
     if (this.cancelled || myRun !== this.runId) {
       throw new Error('persian_tts_cancelled');
     }
-    const res = await fetch(dataUrl);
-    if (!res.ok) throw new Error('persian_tts_play_error');
-    const raw = await res.arrayBuffer();
-    return ctx.decodeAudioData(raw.slice(0));
+    let arrayBuf: ArrayBuffer;
+    if (raw instanceof ArrayBuffer) {
+      arrayBuf = raw;
+    } else {
+      const res = await fetch(raw);
+      if (!res.ok) throw new Error('persian_tts_play_error');
+      arrayBuf = await res.arrayBuffer();
+    }
+    const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+    if (TTS_DEBUG) {
+      const audioDurationSec = decoded.duration;
+      const rtf = timings ? computeRtf(timings.totalMs, audioDurationSec) : 0;
+      console.debug('[Dastresa][tts]', {
+        chars: text.length,
+        audioDurationSec: Number(audioDurationSec.toFixed(2)),
+        rtf: Number(rtf.toFixed(2)),
+        ...timings,
+      });
+    }
+    return trimAudioBufferSilence(ctx, decoded);
   }
 
   private async playAudioBuffer(buffer: AudioBuffer, myRun: number): Promise<void> {
@@ -309,9 +407,10 @@ export class SpeechEngine implements ISpeechEngine {
         }
         const source = ctx.createBufferSource();
         const gain = ctx.createGain();
+        const rate = Math.min(2, Math.max(0.5, this.settings.rate));
         gain.gain.value = Math.min(1, Math.max(0, this.settings.volume));
         source.buffer = buffer;
-        source.playbackRate.value = Math.min(2, Math.max(0.5, this.settings.rate));
+        source.playbackRate.value = rate;
         source.connect(gain);
         gain.connect(ctx.destination);
         this.bufferSource = source;
@@ -319,9 +418,12 @@ export class SpeechEngine implements ISpeechEngine {
           if (this.bufferSource === source) this.bufferSource = null;
           resolve();
         };
+        const now = typeof ctx.currentTime === 'number' ? ctx.currentTime : 0;
+        const startAt = Math.max(now, this.nextPlayTime);
+        this.nextPlayTime = startAt + (buffer.duration || 0) / rate;
         this.setState('playing');
         this.onNotice?.('info', 'speechPlaying');
-        source.start(0);
+        source.start(startAt);
       } catch (error) {
         reject(error instanceof Error ? error : new Error('persian_tts_play_error'));
       }
@@ -330,38 +432,52 @@ export class SpeechEngine implements ISpeechEngine {
 
   private async speakRemoteCurrent(myRun: number): Promise<void> {
     if (this.cancelled || myRun !== this.runId) return;
-    const text = this.paragraphs[this.index];
-    if (!text) {
+    if (this.paragraphs.length === 0) {
       this.setState('idle');
       return;
     }
 
-    this.onParagraph(this.index, text);
-    this.scrollToHighlight(text);
+    const items: TtsPipelineItem[] = [];
+    for (let pIdx = this.index; pIdx < this.paragraphs.length; pIdx += 1) {
+      const paragraphText = this.paragraphs[pIdx]!;
+      for (const seg of splitMixedLanguageSegments(paragraphText)) {
+        items.push({ text: seg.text, lang: seg.lang, paragraphIndex: pIdx });
+      }
+    }
 
-    const segments = splitMixedLanguageSegments(text);
-    for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
-      const seg = segments[segIdx]!;
-      if (this.cancelled || myRun !== this.runId) return;
+    if (items.length === 0) {
+      this.setState('idle');
+      return;
+    }
 
-      if (seg.lang === 'en') {
-        this.fillLookaheadQueue(this.index, segIdx, segments, myRun);
-        await this.speakBrowserSingle(seg.text, myRun);
+    const pipeline = new TtsPipeline({
+      fetchAudio: (text) => requestPersianAudio(text),
+      decode: (raw, text, timings) => this.decodeAudioPayload(raw, text, myRun, timings),
+    });
+    this.pipeline = pipeline;
+    pipeline.start(items);
+
+    let lastParagraphIdx = -1;
+    while (!this.cancelled && myRun === this.runId) {
+      const nextItem = await pipeline.next();
+      if (!nextItem || this.cancelled || myRun !== this.runId) break;
+
+      this.index = nextItem.item.paragraphIndex;
+      if (lastParagraphIdx !== this.index) {
+        lastParagraphIdx = this.index;
+        const pText = this.paragraphs[this.index] ?? nextItem.item.text;
+        this.onParagraph(this.index, pText);
+        this.scrollToHighlight(pText);
+      }
+
+      if (nextItem.kind === 'browser') {
+        this.nextPlayTime = 0;
+        await this.speakBrowserSingle(nextItem.item.text, myRun);
         continue;
       }
 
-      if (!this.bufferCache.has(seg.text)) {
-        this.setState('loading');
-        this.onNotice?.('info', 'speechLoading');
-      }
-      const buffer = await this.consumeAudioBuffer(seg.text, myRun);
-      if (this.cancelled || myRun !== this.runId) return;
-
-      // Fill the 3-item lookahead AudioBuffer queue while the current audio plays.
-      this.fillLookaheadQueue(this.index, segIdx, segments, myRun);
-
       try {
-        await this.playAudioBuffer(buffer, myRun);
+        await this.playAudioBuffer(nextItem.buffer, myRun);
       } catch (error) {
         if (this.cancelled || myRun !== this.runId) return;
         this.onNotice?.('error', 'speechErrorPlay');
@@ -370,75 +486,7 @@ export class SpeechEngine implements ISpeechEngine {
     }
 
     if (this.cancelled || myRun !== this.runId) return;
-    this.index += 1;
-    if (this.index < this.paragraphs.length) await this.speakRemoteCurrent(myRun);
-    else this.setState('idle');
-  }
-
-  private consumeAudioBuffer(text: string, myRun: number): Promise<AudioBuffer> {
-    const cached = this.bufferCache.get(text);
-    if (cached) {
-      this.bufferCache.delete(text);
-      return cached;
-    }
-    const promise = this.fetchAndDecodeAudio(text, myRun);
-    promise.catch(() => undefined);
-    return promise;
-  }
-
-  private fillLookaheadQueue(
-    paragraphIdx: number,
-    segIdx: number,
-    segments: SpeechSegment[],
-    myRun: number,
-  ): void {
-    const upcoming: string[] = [];
-    for (let i = segIdx + 1; i < segments.length && upcoming.length < PREFETCH_AHEAD; i += 1) {
-      if (segments[i]!.lang === 'fa') upcoming.push(segments[i]!.text);
-    }
-    for (
-      let pIdx = paragraphIdx + 1;
-      pIdx < this.paragraphs.length && upcoming.length < PREFETCH_AHEAD;
-      pIdx += 1
-    ) {
-      const nextSegs = splitMixedLanguageSegments(this.paragraphs[pIdx]!);
-      for (const s of nextSegs) {
-        if (s.lang === 'fa') {
-          upcoming.push(s.text);
-          if (upcoming.length >= PREFETCH_AHEAD) break;
-        }
-      }
-    }
-    this.prefetchQueue = upcoming.filter((item) => !this.bufferCache.has(item));
-    void this.pumpPrefetchQueue(myRun);
-  }
-
-  /**
-   * Process upcoming chunks strictly one-by-one in playback order so the immediate
-   * next chunk gets 100% of the TTS server without competing with later chunks.
-   */
-  private async pumpPrefetchQueue(myRun: number): Promise<void> {
-    if (this.prefetchWorkerRunning) return;
-    this.prefetchWorkerRunning = true;
-    try {
-      while (!this.cancelled && myRun === this.runId && this.prefetchQueue.length > 0) {
-        const nextText = this.prefetchQueue.shift()!;
-        if (this.bufferCache.has(nextText)) continue;
-        const promise = this.fetchAndDecodeAudio(nextText, myRun);
-        promise.catch(() => undefined);
-        this.bufferCache.set(nextText, promise);
-        try {
-          await promise;
-        } catch {
-          // If prefetch fails, remove from cache so playback can retry cleanly.
-          if (this.bufferCache.get(nextText) === promise) {
-            this.bufferCache.delete(nextText);
-          }
-        }
-      }
-    } finally {
-      this.prefetchWorkerRunning = false;
-    }
+    this.setState('idle');
   }
 
   private speakBrowserSingle(text: string, myRun: number): Promise<void> {
@@ -616,6 +664,16 @@ export class TextToSpeechFeature implements IFeature {
       }),
     );
     this.unsubs.push(
+      ctx.bus.on(EVENTS.TOOLBAR_OPENED, () => {
+        if (!this.enabled || !this.engine) return;
+        const state = this.engine.getState();
+        if (state === 'idle' || state === 'stopped') {
+          const initial = this.paragraphs.length ? this.paragraphs : this.fromPage();
+          if (initial.length > 0) this.engine.prewarm(initial);
+        }
+      }),
+    );
+    this.unsubs.push(
       ctx.bus.on(EVENTS.EXTENSION_ACTIVATED, () => {
         void this.maybeAutoRead(ctx);
       }),
@@ -651,6 +709,8 @@ export class TextToSpeechFeature implements IFeature {
             const onFirstGesture = () => {
               this.clearGestureWait?.();
               if (!this.enabled) return;
+              const pageContent = this.paragraphs.length ? this.paragraphs : this.fromPage();
+              if (pageContent.length === 0) return;
               void this.startReading({ preferSelection: false });
             };
             ctx.document.addEventListener('pointerdown', onFirstGesture, {
@@ -670,12 +730,14 @@ export class TextToSpeechFeature implements IFeature {
           }
 
           // Auto-read always uses page/reader content, never a stale selection.
+          const pageContent = this.paragraphs.length ? this.paragraphs : this.fromPage();
+          if (pageContent.length === 0) return;
           await this.startReading({ preferSelection: false });
         } catch (error) {
           console.warn('[Dastresa] auto-read failed', error);
         }
       })();
-    }, 700);
+    }, 150);
   }
 
   private clearAutoRead(): void {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   chunkTextForTts,
+  computeRtf,
   splitFastFirstChunk,
   splitMixedLanguageSegments,
 } from '@/core/api/persian-tts';
@@ -142,17 +143,24 @@ describe('SpeechEngine', () => {
     }
   });
 
-  it('splits mixed Persian and English phrases inside paragraphs into ordered segments', () => {
+  it('keeps short English phrases inline by default and splits long ones', () => {
     expect(
       splitMixedLanguageSegments(
         'جاناتان بلو قبل از این با Braid و The Witness ثابت کرده بود که چه نابغه‌ای در سال 2026 است.',
       ),
     ).toEqual([
-      { text: 'جاناتان بلو قبل از این با', lang: 'fa' },
-      { text: 'Braid', lang: 'en' },
-      { text: 'و', lang: 'fa' },
-      { text: 'The Witness', lang: 'en' },
-      { text: 'ثابت کرده بود که چه نابغه‌ای در سال 2026 است.', lang: 'fa' },
+      {
+        text: 'جاناتان بلو قبل از این با Braid و The Witness ثابت کرده بود که چه نابغه‌ای در سال 2026 است.',
+        lang: 'fa',
+      },
+    ]);
+
+    expect(
+      splitMixedLanguageSegments('تجربه بازی The Order of the Sinking Star در سال 2026 جذاب است.'),
+    ).toEqual([
+      { text: 'تجربه بازی', lang: 'fa' },
+      { text: 'The Order of the Sinking Star', lang: 'en' },
+      { text: 'در سال 2026 جذاب است.', lang: 'fa' },
     ]);
   });
 
@@ -254,5 +262,58 @@ describe('SpeechEngine', () => {
     expect(res[0]).toBe('این جمله اول کوتاه است برای شروع سریع پخش صدا در مرورگر.');
     expect(res.at(-1)).toBe('پاراگراف دوم');
     expect(res.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('computes RTF safely for valid and invalid durations', () => {
+    expect(computeRtf(2000, 4)).toBeCloseTo(0.5, 5);
+    expect(computeRtf(5000, 2)).toBeCloseTo(2.5, 5);
+    expect(computeRtf(1000, 0)).toBe(0);
+    expect(computeRtf(1000, -1)).toBe(0);
+    expect(computeRtf(Number.NaN, 2)).toBe(0);
+  });
+
+  it('prewarms multiple initial Persian chunks up to TARGET_AHEAD_SEC', async () => {
+    const requested: string[] = [];
+    const g = globalThis as unknown as {
+      chrome?: { runtime?: { id?: string; sendMessage?: unknown } };
+    };
+    const prevChrome = g.chrome;
+    g.chrome = {
+      runtime: {
+        id: 'test-ext',
+        sendMessage: vi.fn(async (msg: { text: string }) => {
+          requested.push(msg.text);
+          return { ok: true, dataUrl: 'data:audio/wav;base64,UklGRg==' };
+        }),
+      },
+    };
+
+    try {
+      const engine = new SpeechEngine(
+        window.speechSynthesis,
+        () => undefined,
+        () => undefined,
+      );
+      engine.configure({
+        rate: 1,
+        pitch: 1,
+        volume: 1,
+        voiceURI: '',
+        preferPersian: true,
+        provider: 'persian-server',
+        autoReadOnEnable: false,
+      });
+
+      engine.prewarm([
+        'تیتر مقاله برای تست پیش‌گرم کردن',
+        'پاراگراف اول مقاله که به اندازه کافی طولانی است و حدود صد کاراکتر دارد.',
+        'پاراگراف دوم مقاله که آن هم برای تست پیش‌گرم شدن صف است.',
+      ]);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(requested.length).toBeGreaterThanOrEqual(2);
+      expect(requested[0]).toBe('تیتر مقاله برای تست پیش‌گرم کردن');
+    } finally {
+      g.chrome = prevChrome;
+    }
   });
 });
