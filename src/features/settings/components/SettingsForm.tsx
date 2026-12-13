@@ -466,23 +466,6 @@ export function SettingsForm({ compact = false }: { compact?: boolean }) {
             </SelectField>
           </div>
         ) : null}
-        <Controller
-          name="speech.autoReadOnEnable"
-          control={form.control}
-          render={({ field }) => (
-            <SwitchRow
-              id="autoReadOnEnable"
-              label={t(locale, 'autoReadOnEnable')}
-              checked={Boolean(field.value)}
-              onCheckedChange={(checked) => {
-                field.onChange(checked);
-                applyNow({
-                  speech: { ...form.getValues().speech, autoReadOnEnable: checked },
-                });
-              }}
-            />
-          )}
-        />
         {!compact ? (
           <>
             <label className="block px-1 py-2">

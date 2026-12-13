@@ -645,8 +645,6 @@ export class TextToSpeechFeature implements IFeature {
   private engine?: SpeechEngine;
   private paragraphs: string[] = [];
   private unsubs: Array<() => void> = [];
-  private autoReadTimer: ReturnType<typeof setTimeout> | undefined;
-  private clearGestureWait?: () => void;
   private selection = new SelectionCapture(document);
   private bus?: FeatureContext['bus'];
   private storage?: FeatureContext['storage'];
@@ -703,75 +701,17 @@ export class TextToSpeechFeature implements IFeature {
     );
     this.unsubs.push(
       ctx.bus.on(EVENTS.EXTENSION_ACTIVATED, () => {
-        void this.maybeAutoRead(ctx);
+        // Keep background page-text cache warm, but never auto-read until the user clicks Speak.
+        getCachedPageParagraphs(ctx.document);
       }),
     );
     this.unsubs.push(
       ctx.bus.on(EVENTS.EXTENSION_EXITED, () => {
-        this.clearAutoRead();
         this.selection.clear();
         this.engine?.stop();
         clearSpeechHighlight(ctx.document);
       }),
     );
-  }
-
-  private async maybeAutoRead(ctx: FeatureContext): Promise<void> {
-    this.clearAutoRead();
-    // Delay so DOM + toolbar settle after enable.
-    this.autoReadTimer = setTimeout(() => {
-      void (async () => {
-        try {
-          const raw = await ctx.storage.get<unknown>(STORAGE_KEYS.SETTINGS);
-          const settings = parseSettings(raw);
-          this.engine?.configure(settings.speech);
-          if (!this.enabled || !settings.speech.autoReadOnEnable) return;
-
-          const ua = ctx.window.navigator?.userActivation;
-          if (ua && !ua.hasBeenActive) {
-            // Pre-warm the first Persian chunk while waiting for the first user gesture.
-            const initial = this.paragraphs.length ? this.paragraphs : this.fromPage();
-            if (initial.length > 0) this.engine?.prewarm(initial);
-
-            // Chrome blocks AudioContext before a user gesture; start on first interaction.
-            const onFirstGesture = () => {
-              this.clearGestureWait?.();
-              if (!this.enabled) return;
-              const pageContent = this.paragraphs.length ? this.paragraphs : this.fromPage();
-              if (pageContent.length === 0) return;
-              void this.startReading({ preferSelection: false });
-            };
-            ctx.document.addEventListener('pointerdown', onFirstGesture, {
-              once: true,
-              capture: true,
-            });
-            ctx.document.addEventListener('keydown', onFirstGesture, {
-              once: true,
-              capture: true,
-            });
-            this.clearGestureWait = () => {
-              ctx.document.removeEventListener('pointerdown', onFirstGesture, true);
-              ctx.document.removeEventListener('keydown', onFirstGesture, true);
-              this.clearGestureWait = undefined;
-            };
-            return;
-          }
-
-          // Auto-read always uses page/reader content, never a stale selection.
-          const pageContent = this.paragraphs.length ? this.paragraphs : this.fromPage();
-          if (pageContent.length === 0) return;
-          await this.startReading({ preferSelection: false });
-        } catch (error) {
-          console.warn('[Dastresa] auto-read failed', error);
-        }
-      })();
-    }, 150);
-  }
-
-  private clearAutoRead(): void {
-    if (this.autoReadTimer) clearTimeout(this.autoReadTimer);
-    this.autoReadTimer = undefined;
-    this.clearGestureWait?.();
   }
 
   private async hydrateSpeechSettings(): Promise<void> {
@@ -786,7 +726,6 @@ export class TextToSpeechFeature implements IFeature {
 
   private async startReading(opts: { preferSelection: boolean }): Promise<void> {
     if (!this.engine) return;
-    this.clearGestureWait?.();
     // Capture selection synchronously before any await so toolbar click collapse cannot race it.
     const selected = opts.preferSelection ? this.selection.paragraphs() : [];
     try {
@@ -811,7 +750,6 @@ export class TextToSpeechFeature implements IFeature {
   }
 
   dispose(): void {
-    this.clearAutoRead();
     this.selection.stop();
     this.selection.clear();
     this.engine?.stop();
@@ -828,7 +766,6 @@ export class TextToSpeechFeature implements IFeature {
   }
 
   disable(): void {
-    this.clearAutoRead();
     this.selection.stop();
     this.selection.clear();
     this.engine?.stop();
