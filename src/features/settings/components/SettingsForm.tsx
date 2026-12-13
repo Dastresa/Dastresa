@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Controller, useWatch } from 'react-hook-form';
-import { GEMINI_API, LUMA_API } from '@/core/constants';
+import { ELEVENLABS_API, GEMINI_API, LUMA_API } from '@/core/constants';
 import {
   createPageResetSettings,
   applyProfileSettings,
@@ -80,12 +80,17 @@ export function SettingsForm({ compact = false }: { compact?: boolean }) {
   const focusCursorColor = useWatch({ control: form.control, name: 'focusCursorColor' });
   const summaryProvider = useWatch({ control: form.control, name: 'summaryProvider' });
   const summaryModel = useWatch({ control: form.control, name: 'summaryModel' });
+  const speechProviderWatch = useWatch({ control: form.control, name: 'speech.provider' });
+  const speechProvider = speechProviderWatch ?? settings.speech.provider ?? 'persian-server';
   const locale = (localeWatch ?? settings.locale) === 'en' ? 'en' : 'fa';
   const provider = summaryProvider ?? settings.summaryProvider ?? 'free';
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [hasLumaKey, setHasLumaKey] = useState(false);
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [keyStatus, setKeyStatus] = useState('');
+  const [elevenLabsKeyDraft, setElevenLabsKeyDraft] = useState('');
+  const [hasElevenLabsKey, setHasElevenLabsKey] = useState(false);
+  const [elevenLabsKeyStatus, setElevenLabsKeyStatus] = useState('');
 
   const themeOptions: Array<{ value: DastresaSettings['theme']; label: string }> = [
     { value: 'normal', label: t(locale, 'themeNormal') },
@@ -106,13 +111,14 @@ export function SettingsForm({ compact = false }: { compact?: boolean }) {
   ];
 
   useEffect(() => {
-    if (compact) return;
     void readSecrets().then((secrets) => {
+      setHasElevenLabsKey(Boolean(secrets.elevenLabsApiKey));
+      if (compact) return;
       setHasLumaKey(Boolean(secrets.lumaApiKey));
       setHasGeminiKey(Boolean(secrets.geminiApiKey));
       setApiKeyDraft('');
     });
-  }, [compact, provider]);
+  }, [compact, provider, speechProvider]);
 
   if (!hydrated) {
     return (
@@ -353,17 +359,113 @@ export function SettingsForm({ compact = false }: { compact?: boolean }) {
       >
         <SelectField
           label={t(locale, 'speechProvider')}
-          value={form.watch('speech.provider') ?? 'persian-server'}
+          value={speechProvider}
           onChange={(e) => {
-            const provider = e.target.value as 'persian-server' | 'browser';
+            const nextProvider = e.target.value as DastresaSettings['speech']['provider'];
             applyNow({
-              speech: { ...form.getValues().speech, provider },
+              speech: { ...form.getValues().speech, provider: nextProvider },
             });
+            setElevenLabsKeyDraft('');
+            setElevenLabsKeyStatus('');
           }}
         >
           <option value="persian-server">{t(locale, 'speechProviderServer')}</option>
+          <option value="elevenlabs">{t(locale, 'speechProviderElevenLabs')}</option>
           <option value="browser">{t(locale, 'speechProviderBrowser')}</option>
         </SelectField>
+        {compact && speechProvider === 'elevenlabs' && !hasElevenLabsKey ? (
+          <p className="px-1 text-xs text-amber-300">{t(locale, 'speechElevenLabsCompactHint')}</p>
+        ) : null}
+        {!compact && speechProvider === 'elevenlabs' ? (
+          <div className="mt-1 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+            <p className="mb-2 text-sm text-slate-300">{t(locale, 'speechElevenLabsKeyDesc')}</p>
+            <div className="mb-3 rounded-lg border border-white/10 bg-black/20 p-2.5 text-xs leading-6 text-slate-300">
+              <p className="font-semibold text-slate-100">
+                {t(locale, 'speechElevenLabsStepsTitle')}
+              </p>
+              <p>{t(locale, 'speechElevenLabsStep1')}</p>
+              <p>{t(locale, 'speechElevenLabsStep2')}</p>
+              <p>{t(locale, 'speechElevenLabsStep3')}</p>
+            </div>
+            <label className="block py-1">
+              <span className="mb-2 block text-sm font-semibold text-slate-200">
+                {t(locale, 'speechElevenLabsKey')}
+              </span>
+              <input
+                type="password"
+                autoComplete="off"
+                className="wp-touch w-full rounded-xl border border-white/10 bg-dastresa-surface/90 px-3 text-base text-dastresa-text"
+                placeholder={hasElevenLabsKey ? '••••••••••••' : 'sk_…'}
+                value={elevenLabsKeyDraft}
+                onChange={(e) => setElevenLabsKeyDraft(e.target.value)}
+                aria-label={t(locale, 'speechElevenLabsKey')}
+              />
+            </label>
+            <div className="flex flex-wrap gap-2 py-2">
+              <Button
+                variant="primary"
+                onClick={() => {
+                  void (async () => {
+                    await writeSecrets({ elevenLabsApiKey: elevenLabsKeyDraft });
+                    setHasElevenLabsKey(Boolean(elevenLabsKeyDraft.trim()));
+                    setElevenLabsKeyDraft('');
+                    setElevenLabsKeyStatus(t(locale, 'summaryKeySaved'));
+                  })();
+                }}
+              >
+                {t(locale, 'summarySaveKey')}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  void (async () => {
+                    await writeSecrets({ elevenLabsApiKey: '' });
+                    setHasElevenLabsKey(false);
+                    setElevenLabsKeyDraft('');
+                    setElevenLabsKeyStatus(t(locale, 'summaryKeyCleared'));
+                  })();
+                }}
+              >
+                {t(locale, 'summaryClearKey')}
+              </Button>
+            </div>
+            {elevenLabsKeyStatus ? (
+              <p className="text-sm text-sky-200" role="status">
+                {elevenLabsKeyStatus}
+              </p>
+            ) : null}
+            <SelectField
+              label={t(locale, 'speechElevenLabsModel')}
+              value={form.watch('speech.elevenLabsModel') ?? ELEVENLABS_API.DEFAULT_MODEL}
+              onChange={(e) => {
+                applyNow({
+                  speech: { ...form.getValues().speech, elevenLabsModel: e.target.value },
+                });
+              }}
+            >
+              {ELEVENLABS_API.MODELS.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </SelectField>
+            <SelectField
+              label={t(locale, 'speechElevenLabsVoice')}
+              value={form.watch('speech.elevenLabsVoiceId') ?? ELEVENLABS_API.DEFAULT_VOICE_ID}
+              onChange={(e) => {
+                applyNow({
+                  speech: { ...form.getValues().speech, elevenLabsVoiceId: e.target.value },
+                });
+              }}
+            >
+              {ELEVENLABS_API.VOICES.map((voice) => (
+                <option key={voice.id} value={voice.id}>
+                  {voice.name}
+                </option>
+              ))}
+            </SelectField>
+          </div>
+        ) : null}
         <Controller
           name="speech.autoReadOnEnable"
           control={form.control}

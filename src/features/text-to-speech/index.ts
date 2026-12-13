@@ -31,6 +31,7 @@ export type SpeechNoticeCode =
   | 'speechPaused'
   | 'speechEmpty'
   | 'speechFallbackBrowser'
+  | 'speechFallbackFromElevenLabs'
   | 'speechReloadPage'
   | 'speechNoPersianVoice'
   | 'speechErrorPlay'
@@ -43,7 +44,10 @@ function isExtensionContextInvalidated(error: unknown): boolean {
 
 type PersianAudioPayload = { dataUrl: string; timings?: PersianTtsTimings };
 
-async function requestPersianAudio(text: string): Promise<PersianAudioPayload> {
+async function requestPersianAudio(
+  text: string,
+  provider?: 'persian-server' | 'elevenlabs',
+): Promise<PersianAudioPayload> {
   if (!chrome.runtime?.id) {
     throw new Error('Extension context invalidated.');
   }
@@ -52,6 +56,7 @@ async function requestPersianAudio(text: string): Promise<PersianAudioPayload> {
     response = (await chrome.runtime.sendMessage({
       type: 'dastresa-persian-tts',
       text,
+      ...(provider ? { provider } : {}),
     })) as SynthResponse | undefined;
   } catch (error) {
     if (isExtensionContextInvalidated(error)) {
@@ -162,7 +167,9 @@ export class SpeechEngine implements ISpeechEngine {
       .flatMap((p) => chunkTextForTts(p))
       .filter((p) => p.trim().length > 0);
     this.paragraphs =
-      this.settings.provider === 'persian-server' ? splitFastFirstChunk(rawChunks) : rawChunks;
+      this.settings.provider === 'persian-server' || this.settings.provider === 'elevenlabs'
+        ? splitFastFirstChunk(rawChunks)
+        : rawChunks;
     if (this.paragraphs.length === 0) {
       this.setState('idle');
       this.onNotice?.('error', 'speechEmpty');
@@ -170,15 +177,33 @@ export class SpeechEngine implements ISpeechEngine {
     }
     this.index = 0;
 
-    if (this.settings.provider === 'persian-server') {
+    if (this.settings.provider === 'persian-server' || this.settings.provider === 'elevenlabs') {
       try {
         // Unlock audio during the user gesture; otherwise play() fails after the long TTS wait.
         await this.ensureAudioContext();
         if (this.cancelled || myRun !== this.runId) return;
         this.setState('loading');
         this.onNotice?.('info', 'speechLoading');
-        await this.speakRemoteCurrent(myRun);
-        return;
+        try {
+          await this.speakRemoteCurrent(myRun, this.settings.provider);
+          return;
+        } catch (primaryError) {
+          if (
+            this.settings.provider === 'elevenlabs' &&
+            !this.cancelled &&
+            myRun === this.runId &&
+            !isExtensionContextInvalidated(primaryError)
+          ) {
+            console.warn(
+              '[Dastresa] ElevenLabs TTS failed, falling back to Persian server',
+              primaryError,
+            );
+            this.onNotice?.('warn', 'speechFallbackFromElevenLabs');
+            await this.speakRemoteCurrent(myRun, 'persian-server');
+            return;
+          }
+          throw primaryError;
+        }
       } catch (error) {
         if (this.cancelled || myRun !== this.runId) return;
         // After Reload of the extension, old content scripts cannot talk to the new SW.
@@ -430,7 +455,10 @@ export class SpeechEngine implements ISpeechEngine {
     });
   }
 
-  private async speakRemoteCurrent(myRun: number): Promise<void> {
+  private async speakRemoteCurrent(
+    myRun: number,
+    provider: 'persian-server' | 'elevenlabs' = 'persian-server',
+  ): Promise<void> {
     if (this.cancelled || myRun !== this.runId) return;
     if (this.paragraphs.length === 0) {
       this.setState('idle');
@@ -451,7 +479,7 @@ export class SpeechEngine implements ISpeechEngine {
     }
 
     const pipeline = new TtsPipeline({
-      fetchAudio: (text) => requestPersianAudio(text),
+      fetchAudio: (text) => requestPersianAudio(text, provider),
       decode: (raw, text, timings) => this.decodeAudioPayload(raw, text, myRun, timings),
     });
     this.pipeline = pipeline;

@@ -36,6 +36,7 @@ export { SUMMARY_API, summaryApiUrl, isSummaryApiError } from '@/core/api/summar
 export type { SummaryApiDocs, SummaryApiErrorCode } from '@/core/api/summary-api';
 
 export { PERSIAN_TTS } from '@/core/api/persian-tts';
+export { ELEVENLABS_API } from '@/core/api/elevenlabs-tts';
 
 /** Bump when tour content changes so returning users can see an updated intro. */
 export const ONBOARDING_VERSION = 1;
