@@ -19,7 +19,7 @@ import {
   highlightSpeechText,
   removeSpeechHighlightStyles,
 } from '@/features/text-to-speech/highlight';
-import { collectArticleParagraphs } from '@/features/text-to-speech/page-text';
+import { getCachedPageParagraphs } from '@/features/text-to-speech/page-text-cache';
 import { SelectionCapture } from '@/features/text-to-speech/selection';
 
 type SynthResponse =
@@ -131,7 +131,7 @@ export class SpeechEngine implements ISpeechEngine {
     voiceURI: '',
     preferPersian: true,
     provider: 'persian-server',
-    autoReadOnEnable: true,
+    autoReadOnEnable: false,
   };
   private audio: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
@@ -807,7 +807,7 @@ export class TextToSpeechFeature implements IFeature {
   }
 
   private fromPage(): string[] {
-    return collectArticleParagraphs(document);
+    return getCachedPageParagraphs(document);
   }
 
   dispose(): void {

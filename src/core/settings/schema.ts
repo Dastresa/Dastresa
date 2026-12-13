@@ -39,7 +39,7 @@ export const SpeechSettingsSchema = z.object({
   /** ElevenLabs voice id when provider === 'elevenlabs' */
   elevenLabsVoiceId: z.string().optional(),
   /** Start reading page text when Dastresa is enabled on a page. */
-  autoReadOnEnable: z.boolean().default(true),
+  autoReadOnEnable: z.boolean().default(false),
 });
 
 export const ToolbarPositionSchema = z.object({
@@ -112,7 +112,7 @@ export const DastresaSettingsSchema = z.object({
     voiceURI: '',
     preferPersian: true,
     provider: 'persian-server',
-    autoReadOnEnable: true,
+    autoReadOnEnable: false,
   }),
   toolbarPosition: ToolbarPositionSchema.default({ x: 24, y: 24 }),
   /** Persian-first product default (fa before en in enum too). */
@@ -202,7 +202,7 @@ export function createPageResetSettings(current?: Partial<DastresaSettings>): Da
       ...(current?.speech?.elevenLabsVoiceId
         ? { elevenLabsVoiceId: current.speech.elevenLabsVoiceId }
         : {}),
-      autoReadOnEnable: current?.speech?.autoReadOnEnable ?? true,
+      autoReadOnEnable: current?.speech?.autoReadOnEnable ?? false,
     },
     toolbarPosition: current?.toolbarPosition ?? { x: 24, y: 24 },
     locale,
