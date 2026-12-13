@@ -52,6 +52,7 @@ export type EventMap = {
       | 'speechPaused'
       | 'speechEmpty'
       | 'speechFallbackBrowser'
+      | 'speechFallbackFromElevenLabs'
       | 'speechReloadPage'
       | 'speechNoPersianVoice'
       | 'speechErrorPlay'
