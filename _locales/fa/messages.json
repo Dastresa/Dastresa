@@ -4,7 +4,7 @@
     "description": "Extension name shown in Chrome and the Web Store"
   },
   "extDescription": {
-    "message": "دسترسی‌پذیری آفلاین: متن بزرگ‌تر، تم واضح، خواندن با صدا، تولبار ساده. خصوصی. بدون ابر و هوش مصنوعی.",
+    "message": "دسترسی‌پذیری وب‌سایت‌ها: متن بزرگ‌تر، تم واضح، خواندن متن با صدا، حالت مطالعه و خلاصه صفحه با یک کلیک.",
     "description": "Short store/extension description (keep under 132 chars)"
   },
   "actionTitle": {

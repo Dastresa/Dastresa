@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "Dastresa",
+    "description": "Extension name shown in Chrome and the Web Store"
+  },
+  "extDescription": {
+    "message": "Accessibility for any website: larger text, clear themes, read aloud, reader mode, and one-tap page summary.",
+    "description": "Short store/extension description (keep under 132 chars)"
+  },
+  "actionTitle": {
+    "message": "Dastresa — Accessibility Controls",
+    "description": "Browser action tooltip"
+  }
+}
