@@ -5,6 +5,8 @@ export type DastresaSecrets = {
   lumaApiKey?: string;
   /** User Google Gemini API key */
   geminiApiKey?: string;
+  /** User ElevenLabs API key (BYOK for TTS) */
+  elevenLabsApiKey?: string;
   /** @deprecated migrated to lumaApiKey */
   summaryApiKey?: string;
   /** Optional override for private Persian TTS Gradio auth & URL */
@@ -24,6 +26,8 @@ export async function readSecrets(): Promise<DastresaSecrets> {
       (typeof data.summaryApiKey === 'string' && data.summaryApiKey.trim()) ||
       undefined;
     const gemini = (typeof data.geminiApiKey === 'string' && data.geminiApiKey.trim()) || undefined;
+    const elevenLabs =
+      (typeof data.elevenLabsApiKey === 'string' && data.elevenLabsApiKey.trim()) || undefined;
     const persianTtsUrl =
       typeof data.persianTtsUrl === 'string' && data.persianTtsUrl.trim()
         ? data.persianTtsUrl.trim()
@@ -39,6 +43,7 @@ export async function readSecrets(): Promise<DastresaSecrets> {
     return {
       lumaApiKey: luma,
       geminiApiKey: gemini,
+      elevenLabsApiKey: elevenLabs,
       persianTtsUrl,
       persianTtsUsername,
       persianTtsPassword,
@@ -60,6 +65,10 @@ export async function writeSecrets(partial: DastresaSecrets): Promise<DastresaSe
 
   if (partial.geminiApiKey !== undefined) {
     next.geminiApiKey = partial.geminiApiKey.trim() || undefined;
+  }
+
+  if (partial.elevenLabsApiKey !== undefined) {
+    next.elevenLabsApiKey = partial.elevenLabsApiKey.trim() || undefined;
   }
 
   if (partial.persianTtsUrl !== undefined) {

@@ -19,7 +19,7 @@ import {
   highlightSpeechText,
   removeSpeechHighlightStyles,
 } from '@/features/text-to-speech/highlight';
-import { collectArticleParagraphs } from '@/features/text-to-speech/page-text';
+import { getCachedPageParagraphs } from '@/features/text-to-speech/page-text-cache';
 import { SelectionCapture } from '@/features/text-to-speech/selection';
 
 type SynthResponse =
@@ -31,6 +31,7 @@ export type SpeechNoticeCode =
   | 'speechPaused'
   | 'speechEmpty'
   | 'speechFallbackBrowser'
+  | 'speechFallbackFromElevenLabs'
   | 'speechReloadPage'
   | 'speechNoPersianVoice'
   | 'speechErrorPlay'
@@ -43,7 +44,10 @@ function isExtensionContextInvalidated(error: unknown): boolean {
 
 type PersianAudioPayload = { dataUrl: string; timings?: PersianTtsTimings };
 
-async function requestPersianAudio(text: string): Promise<PersianAudioPayload> {
+async function requestPersianAudio(
+  text: string,
+  provider?: 'persian-server' | 'elevenlabs',
+): Promise<PersianAudioPayload> {
   if (!chrome.runtime?.id) {
     throw new Error('Extension context invalidated.');
   }
@@ -52,6 +56,7 @@ async function requestPersianAudio(text: string): Promise<PersianAudioPayload> {
     response = (await chrome.runtime.sendMessage({
       type: 'dastresa-persian-tts',
       text,
+      ...(provider ? { provider } : {}),
     })) as SynthResponse | undefined;
   } catch (error) {
     if (isExtensionContextInvalidated(error)) {
@@ -126,7 +131,7 @@ export class SpeechEngine implements ISpeechEngine {
     voiceURI: '',
     preferPersian: true,
     provider: 'persian-server',
-    autoReadOnEnable: true,
+    autoReadOnEnable: false,
   };
   private audio: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
@@ -162,7 +167,9 @@ export class SpeechEngine implements ISpeechEngine {
       .flatMap((p) => chunkTextForTts(p))
       .filter((p) => p.trim().length > 0);
     this.paragraphs =
-      this.settings.provider === 'persian-server' ? splitFastFirstChunk(rawChunks) : rawChunks;
+      this.settings.provider === 'persian-server' || this.settings.provider === 'elevenlabs'
+        ? splitFastFirstChunk(rawChunks)
+        : rawChunks;
     if (this.paragraphs.length === 0) {
       this.setState('idle');
       this.onNotice?.('error', 'speechEmpty');
@@ -170,15 +177,33 @@ export class SpeechEngine implements ISpeechEngine {
     }
     this.index = 0;
 
-    if (this.settings.provider === 'persian-server') {
+    if (this.settings.provider === 'persian-server' || this.settings.provider === 'elevenlabs') {
       try {
         // Unlock audio during the user gesture; otherwise play() fails after the long TTS wait.
         await this.ensureAudioContext();
         if (this.cancelled || myRun !== this.runId) return;
         this.setState('loading');
         this.onNotice?.('info', 'speechLoading');
-        await this.speakRemoteCurrent(myRun);
-        return;
+        try {
+          await this.speakRemoteCurrent(myRun, this.settings.provider);
+          return;
+        } catch (primaryError) {
+          if (
+            this.settings.provider === 'elevenlabs' &&
+            !this.cancelled &&
+            myRun === this.runId &&
+            !isExtensionContextInvalidated(primaryError)
+          ) {
+            console.warn(
+              '[Dastresa] ElevenLabs TTS failed, falling back to Persian server',
+              primaryError,
+            );
+            this.onNotice?.('warn', 'speechFallbackFromElevenLabs');
+            await this.speakRemoteCurrent(myRun, 'persian-server');
+            return;
+          }
+          throw primaryError;
+        }
       } catch (error) {
         if (this.cancelled || myRun !== this.runId) return;
         // After Reload of the extension, old content scripts cannot talk to the new SW.
@@ -430,7 +455,10 @@ export class SpeechEngine implements ISpeechEngine {
     });
   }
 
-  private async speakRemoteCurrent(myRun: number): Promise<void> {
+  private async speakRemoteCurrent(
+    myRun: number,
+    provider: 'persian-server' | 'elevenlabs' = 'persian-server',
+  ): Promise<void> {
     if (this.cancelled || myRun !== this.runId) return;
     if (this.paragraphs.length === 0) {
       this.setState('idle');
@@ -451,7 +479,7 @@ export class SpeechEngine implements ISpeechEngine {
     }
 
     const pipeline = new TtsPipeline({
-      fetchAudio: (text) => requestPersianAudio(text),
+      fetchAudio: (text) => requestPersianAudio(text, provider),
       decode: (raw, text, timings) => this.decodeAudioPayload(raw, text, myRun, timings),
     });
     this.pipeline = pipeline;
@@ -617,8 +645,6 @@ export class TextToSpeechFeature implements IFeature {
   private engine?: SpeechEngine;
   private paragraphs: string[] = [];
   private unsubs: Array<() => void> = [];
-  private autoReadTimer: ReturnType<typeof setTimeout> | undefined;
-  private clearGestureWait?: () => void;
   private selection = new SelectionCapture(document);
   private bus?: FeatureContext['bus'];
   private storage?: FeatureContext['storage'];
@@ -675,75 +701,17 @@ export class TextToSpeechFeature implements IFeature {
     );
     this.unsubs.push(
       ctx.bus.on(EVENTS.EXTENSION_ACTIVATED, () => {
-        void this.maybeAutoRead(ctx);
+        // Keep background page-text cache warm, but never auto-read until the user clicks Speak.
+        getCachedPageParagraphs(ctx.document);
       }),
     );
     this.unsubs.push(
       ctx.bus.on(EVENTS.EXTENSION_EXITED, () => {
-        this.clearAutoRead();
         this.selection.clear();
         this.engine?.stop();
         clearSpeechHighlight(ctx.document);
       }),
     );
-  }
-
-  private async maybeAutoRead(ctx: FeatureContext): Promise<void> {
-    this.clearAutoRead();
-    // Delay so DOM + toolbar settle after enable.
-    this.autoReadTimer = setTimeout(() => {
-      void (async () => {
-        try {
-          const raw = await ctx.storage.get<unknown>(STORAGE_KEYS.SETTINGS);
-          const settings = parseSettings(raw);
-          this.engine?.configure(settings.speech);
-          if (!this.enabled || !settings.speech.autoReadOnEnable) return;
-
-          const ua = ctx.window.navigator?.userActivation;
-          if (ua && !ua.hasBeenActive) {
-            // Pre-warm the first Persian chunk while waiting for the first user gesture.
-            const initial = this.paragraphs.length ? this.paragraphs : this.fromPage();
-            if (initial.length > 0) this.engine?.prewarm(initial);
-
-            // Chrome blocks AudioContext before a user gesture; start on first interaction.
-            const onFirstGesture = () => {
-              this.clearGestureWait?.();
-              if (!this.enabled) return;
-              const pageContent = this.paragraphs.length ? this.paragraphs : this.fromPage();
-              if (pageContent.length === 0) return;
-              void this.startReading({ preferSelection: false });
-            };
-            ctx.document.addEventListener('pointerdown', onFirstGesture, {
-              once: true,
-              capture: true,
-            });
-            ctx.document.addEventListener('keydown', onFirstGesture, {
-              once: true,
-              capture: true,
-            });
-            this.clearGestureWait = () => {
-              ctx.document.removeEventListener('pointerdown', onFirstGesture, true);
-              ctx.document.removeEventListener('keydown', onFirstGesture, true);
-              this.clearGestureWait = undefined;
-            };
-            return;
-          }
-
-          // Auto-read always uses page/reader content, never a stale selection.
-          const pageContent = this.paragraphs.length ? this.paragraphs : this.fromPage();
-          if (pageContent.length === 0) return;
-          await this.startReading({ preferSelection: false });
-        } catch (error) {
-          console.warn('[Dastresa] auto-read failed', error);
-        }
-      })();
-    }, 150);
-  }
-
-  private clearAutoRead(): void {
-    if (this.autoReadTimer) clearTimeout(this.autoReadTimer);
-    this.autoReadTimer = undefined;
-    this.clearGestureWait?.();
   }
 
   private async hydrateSpeechSettings(): Promise<void> {
@@ -758,7 +726,6 @@ export class TextToSpeechFeature implements IFeature {
 
   private async startReading(opts: { preferSelection: boolean }): Promise<void> {
     if (!this.engine) return;
-    this.clearGestureWait?.();
     // Capture selection synchronously before any await so toolbar click collapse cannot race it.
     const selected = opts.preferSelection ? this.selection.paragraphs() : [];
     try {
@@ -779,11 +746,10 @@ export class TextToSpeechFeature implements IFeature {
   }
 
   private fromPage(): string[] {
-    return collectArticleParagraphs(document);
+    return getCachedPageParagraphs(document);
   }
 
   dispose(): void {
-    this.clearAutoRead();
     this.selection.stop();
     this.selection.clear();
     this.engine?.stop();
@@ -800,7 +766,6 @@ export class TextToSpeechFeature implements IFeature {
   }
 
   disable(): void {
-    this.clearAutoRead();
     this.selection.stop();
     this.selection.clear();
     this.engine?.stop();

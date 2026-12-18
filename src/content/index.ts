@@ -14,6 +14,7 @@ import {
   syncActiveState,
 } from '@/content/lifecycle';
 import { registerContentMessageHandlers } from '@/content/messaging';
+import { scheduleIdlePageTextCache } from '@/features/text-to-speech/page-text-cache';
 
 async function boot(): Promise<void> {
   if (window.__DASTRESA_BOOTED__) return;
@@ -53,6 +54,8 @@ async function boot(): Promise<void> {
   });
 
   registerContentMessageHandlers(runtime);
+
+  scheduleIdlePageTextCache(document);
 
   if (shouldRunOnPage(settings)) {
     await startProductFeatures(runtime);

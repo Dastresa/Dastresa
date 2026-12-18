@@ -8,6 +8,7 @@ import {
   PERSIAN_TTS,
   synthesizePersianSpeech,
 } from '@/core/api/persian-tts';
+import { ELEVENLABS_API, synthesizeElevenLabsSpeech } from '@/core/api/elevenlabs-tts';
 import { computeTtsCacheKey, TtsAudioCache } from '@/background/tts-cache';
 import { GEMINI_API, LUMA_API, ONBOARDING_VERSION, STORAGE_KEYS } from '@/core/constants';
 import { parseSettings } from '@/core/settings';
@@ -70,6 +71,63 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           sendResponse({ ok: false, error: 'persian_tts_empty' });
           return;
         }
+        const stored = await chrome.storage.local.get(STORAGE_KEYS.SETTINGS);
+        const settings = parseSettings(stored[STORAGE_KEYS.SETTINGS]);
+        const requestedProvider =
+          message.provider === 'elevenlabs' || message.provider === 'persian-server'
+            ? message.provider
+            : settings.speech.provider;
+
+        if (requestedProvider === 'elevenlabs') {
+          const modelId = settings.speech.elevenLabsModel || ELEVENLABS_API.DEFAULT_MODEL;
+          const voiceId = settings.speech.elevenLabsVoiceId || ELEVENLABS_API.DEFAULT_VOICE_ID;
+          const cacheKey = await computeTtsCacheKey(text, {
+            provider: 'elevenlabs',
+            modelId,
+            voiceId,
+          }).catch(() => '');
+          if (cacheKey) {
+            const hit = await ttsCache.get(cacheKey);
+            if (hit) {
+              const tEncode = performance.now();
+              const dataUrl = encodeBytesToDataUrl(new Uint8Array(hit.bytes), hit.mime);
+              const encodeMs = Math.round(performance.now() - tEncode);
+              sendResponse({
+                ok: true,
+                dataUrl,
+                timings: {
+                  loginMs: 0,
+                  callMs: 0,
+                  pollMs: 0,
+                  downloadMs: 0,
+                  encodeMs,
+                  totalMs: encodeMs,
+                  cacheHit: true,
+                },
+              });
+              return;
+            }
+          }
+          const secrets = await readSecrets();
+          const result = await synthesizeElevenLabsSpeech(text, {
+            apiKey: secrets.elevenLabsApiKey ?? '',
+            modelId,
+            voiceId,
+          });
+          if (cacheKey) {
+            const decoded = decodeDataUrlToBytes(result.dataUrl);
+            if (decoded) {
+              void ttsCache.put(cacheKey, decoded.bytes.slice().buffer, decoded.mime);
+            }
+          }
+          sendResponse({
+            ok: true,
+            dataUrl: result.dataUrl,
+            timings: result.timings,
+          });
+          return;
+        }
+
         const cacheKey = await computeTtsCacheKey(text, PERSIAN_TTS.DEFAULTS).catch(() => '');
         if (cacheKey) {
           const hit = await ttsCache.get(cacheKey);

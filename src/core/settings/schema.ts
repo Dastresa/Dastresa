@@ -30,11 +30,16 @@ export const SpeechSettingsSchema = z.object({
   preferPersian: z.boolean().default(true),
   /**
    * persian-server = Gradio Persian TTS (Najino)
+   * elevenlabs = User's own ElevenLabs API key (BYOK)
    * browser = SpeechSynthesis fallback
    */
-  provider: z.enum(['persian-server', 'browser']).default('persian-server'),
+  provider: z.enum(['persian-server', 'elevenlabs', 'browser']).default('persian-server'),
+  /** ElevenLabs model id when provider === 'elevenlabs' */
+  elevenLabsModel: z.string().optional(),
+  /** ElevenLabs voice id when provider === 'elevenlabs' */
+  elevenLabsVoiceId: z.string().optional(),
   /** Start reading page text when Dastresa is enabled on a page. */
-  autoReadOnEnable: z.boolean().default(true),
+  autoReadOnEnable: z.boolean().default(false),
 });
 
 export const ToolbarPositionSchema = z.object({
@@ -107,7 +112,7 @@ export const DastresaSettingsSchema = z.object({
     voiceURI: '',
     preferPersian: true,
     provider: 'persian-server',
-    autoReadOnEnable: true,
+    autoReadOnEnable: false,
   }),
   toolbarPosition: ToolbarPositionSchema.default({ x: 24, y: 24 }),
   /** Persian-first product default (fa before en in enum too). */
@@ -191,7 +196,13 @@ export function createPageResetSettings(current?: Partial<DastresaSettings>): Da
       voiceURI: current?.speech?.voiceURI ?? '',
       preferPersian: current?.speech?.preferPersian ?? true,
       provider: current?.speech?.provider ?? 'persian-server',
-      autoReadOnEnable: current?.speech?.autoReadOnEnable ?? true,
+      ...(current?.speech?.elevenLabsModel
+        ? { elevenLabsModel: current.speech.elevenLabsModel }
+        : {}),
+      ...(current?.speech?.elevenLabsVoiceId
+        ? { elevenLabsVoiceId: current.speech.elevenLabsVoiceId }
+        : {}),
+      autoReadOnEnable: current?.speech?.autoReadOnEnable ?? false,
     },
     toolbarPosition: current?.toolbarPosition ?? { x: 24, y: 24 },
     locale,
