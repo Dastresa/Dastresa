@@ -60,3 +60,10 @@ Upload `release/dastresa-mvp-1.2.1.zip` only.
 ## F. Guardrails
 
 - [ ] Do not announce AI/cloud features
+
+## Security and privacy gate
+
+- [ ] Build from the intended release tag in [Dastresa/Dastresa](https://github.com/Dastresa/Dastresa/releases), verify both ZIPs, and check the built packages do not include private speech credentials.
+- [ ] Check the private speech client rejects HTTP and redirects before sending sensitive data. Confirm browser speech remains available when the private service cannot be used.
+- [ ] Test optional Firefox permissions on a clean profile, including denial and revocation. Recheck the privacy policy against actual data handling.
+- [ ] Verify the two downloadable assets after publishing on GitHub. Treat Chrome Web Store and Mozilla Add-ons as separate releases.

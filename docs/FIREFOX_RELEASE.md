@@ -46,7 +46,7 @@ Outputs:
 6. Source code: MIT repo or attach source zip if reviewers request it
 7. Submit for review
 
-Do **not** create a second Chrome listing for Firefox — this zip is AMO-only.
+Do **not** create a second Chrome listing for Firefox — use the Firefox ZIP for AMO submissions or local Firefox testing, not for Chrome.
 
 ## Notes
 
@@ -55,3 +55,9 @@ Do **not** create a second Chrome listing for Firefox — this zip is AMO-only.
 - Avoid `.innerHTML =` in extension code (AMO may reject). Use `setTrustedHtml` / DOM APIs; Readability is rewritten at build time.
 - AMO may still warn on React’s own `innerHTML` in `messages-*.js` (popup/options). Suggested **Notes to Reviewer**:
   > Remaining `innerHTML` warnings are inside the vendored React 19 runtime used only on extension pages (popup/options/onboarding), not content scripts. No untrusted HTML is assigned; user strings use React text nodes / our `setTrustedHtml` helper.
+
+## Firefox privacy checks for v1.3.1
+
+Use the [v1.3.1 release tag](https://github.com/Dastresa/Dastresa/tree/v1.3.1) to build the reviewed source, or use the Firefox ZIP from the [organization release](https://github.com/Dastresa/Dastresa/releases/tag/v1.3.1) to test. A GitHub ZIP is not an AMO listing or a signed store update.
+
+On a clean Firefox profile, verify that offline tools work without data permission. Then test an online feature with permission denied, granted, and revoked. Online summaries require the optional website-content permission. The configured private speech service requires optional website-content and authentication permissions before it is used. Confirm the private speech client does not use HTTP or follow redirects. Include the [privacy policy](PRIVACY.md) when reviewing the store listing.
