@@ -19,6 +19,7 @@ import {
   summarizeWithLuma,
 } from '@/features/page-summary/luma-client';
 import { readSecrets } from '@/features/storage/secrets';
+import { maySendFirefoxData } from '@/core/api/firefox-data-consent';
 
 const ttsCache = new TtsAudioCache();
 
@@ -77,6 +78,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           message.provider === 'elevenlabs' || message.provider === 'persian-server'
             ? message.provider
             : settings.speech.provider;
+
+        if (!(await maySendFirefoxData(true))) {
+          sendResponse({ ok: false, error: 'firefox_data_consent_required' });
+          return;
+        }
 
         if (requestedProvider === 'elevenlabs') {
           const modelId = settings.speech.elevenLabsModel || ELEVENLABS_API.DEFAULT_MODEL;
@@ -153,9 +159,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
         const secrets = await readSecrets();
         const result = await synthesizePersianSpeech(text, {
-          baseUrl: secrets.persianTtsUrl?.trim() || PERSIAN_TTS.BASE_URL,
-          username: secrets.persianTtsUsername?.trim() || PERSIAN_TTS.DEFAULT_USERNAME,
-          password: secrets.persianTtsPassword?.trim() || PERSIAN_TTS.DEFAULT_PASSWORD,
+          baseUrl: secrets.persianTtsUrl?.trim(),
+          username: secrets.persianTtsUsername?.trim() ?? '',
+          password: secrets.persianTtsPassword?.trim() ?? '',
         });
         if (cacheKey) {
           const decoded = decodeDataUrlToBytes(result.dataUrl);
@@ -188,6 +194,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const text = String(message.text ?? '');
         const locale = message.locale === 'en' ? 'en' : 'fa';
         const provider = settings.summaryProvider;
+        if (!(await maySendFirefoxData(provider === 'luma' || provider === 'gemini'))) {
+          sendResponse({
+            ok: false,
+            code: 'firefox_data_consent_required',
+            error: 'firefox_data_consent_required',
+          });
+          return;
+        }
 
         let summary: string;
         if (provider === 'luma') {

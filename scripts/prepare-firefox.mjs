@@ -3,14 +3,7 @@
  * Copy Chrome dist/ → dist-firefox/ and patch manifest for Firefox / AMO.
  * Chrome build (dist/) is left untouched.
  */
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,9 +46,10 @@ manifest.browser_specific_settings = {
   gecko: {
     id: GECKO_ID,
     strict_min_version: GECKO_MIN,
-    // Required for new AMO submissions (Nov 2025+). Matches docs/PRIVACY.md: no remote PII.
+    // The offline features do not transmit data. Online features require opt-in.
     data_collection_permissions: {
       required: ['none'],
+      optional: ['websiteContent', 'authenticationInfo'],
     },
   },
   gecko_android: {
@@ -66,6 +60,4 @@ manifest.browser_specific_settings = {
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
 console.log(`[prepare-firefox] Wrote ${distFirefox}`);
-console.log(
-  `[prepare-firefox] gecko.id=${GECKO_ID} min=${GECKO_MIN} android=${GECKO_ANDROID_MIN}`,
-);
+console.log(`[prepare-firefox] gecko.id=${GECKO_ID} min=${GECKO_MIN} android=${GECKO_ANDROID_MIN}`);

@@ -3,15 +3,9 @@
  * Network calls must run from the extension background (auth cookies).
  */
 
-const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
-
 export const PERSIAN_TTS = {
-  BASE_URL: (env.VITE_PERSIAN_TTS_URL ?? '').trim().replace(/\/+$/, ''),
   SYNTHESIZE_PATH: '/gradio_api/call/synthesize',
   LOGIN_PATH: '/login',
-  /** Optional build-time defaults via Vite env (.env.local); never hardcode secrets. */
-  DEFAULT_USERNAME: (env.VITE_PERSIAN_TTS_USER ?? '').trim(),
-  DEFAULT_PASSWORD: (env.VITE_PERSIAN_TTS_PASS ?? '').trim(),
   DEFAULTS: {
     temperature: 0.3,
     eosThreshold: -2.0,
@@ -55,6 +49,35 @@ export function computeRtf(totalMs: number, audioDurationSec: number): number {
 
 const REQUEST_TIMEOUT_MS = 25_000;
 
+function requireHttpsUrl(value: string, base?: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value, base);
+  } catch {
+    throw new Error('persian_tts_invalid_url');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    throw new Error('persian_tts_insecure_url');
+  }
+  return url;
+}
+
+function getSecureBaseUrl(value: string | undefined): string {
+  const trimmed = value?.trim();
+  if (!trimmed) throw new Error('persian_tts_not_configured');
+  const url = requireHttpsUrl(trimmed);
+  if (url.search || url.hash) throw new Error('persian_tts_invalid_url');
+  return url.href.replace(/\/+$/, '');
+}
+
+function getSecureAudioUrl(value: string, baseUrl: string): string {
+  const url = requireHttpsUrl(value, baseUrl + '/');
+  if (url.origin !== new URL(baseUrl).origin) {
+    throw new Error('persian_tts_untrusted_audio_origin');
+  }
+  return url.href;
+}
+
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
@@ -63,7 +86,12 @@ async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    // Fail closed even if a server tries to redirect a POST or credentialed request.
+    return await fetch(requireHttpsUrl(url).href, {
+      ...init,
+      redirect: 'error',
+      signal: controller.signal,
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -193,17 +221,12 @@ async function downloadAndEncodeAudio(
 
 export async function synthesizePersianSpeech(
   text: string,
-  auth: PersianTtsAuth = {
-    baseUrl: PERSIAN_TTS.BASE_URL,
-    username: PERSIAN_TTS.DEFAULT_USERNAME,
-    password: PERSIAN_TTS.DEFAULT_PASSWORD,
-  },
+  auth: PersianTtsAuth,
 ): Promise<PersianTtsResult> {
   const trimmed = text.trim();
   if (!trimmed) throw new Error('persian_tts_empty');
 
-  const baseUrl = (auth.baseUrl ?? PERSIAN_TTS.BASE_URL).trim().replace(/\/+$/, '');
-  if (!baseUrl) throw new Error('persian_tts_not_configured');
+  const baseUrl = getSecureBaseUrl(auth.baseUrl);
   if (!auth.username || !auth.password) throw new Error('persian_tts_missing_credentials');
 
   const tTotal = performance.now();
@@ -258,7 +281,9 @@ export async function synthesizePersianSpeech(
   const { url, meta } = await waitForAudioUrl(baseUrl, json.event_id);
   const pollMs = Math.round(performance.now() - tPoll);
 
-  const { dataUrl, downloadMs, encodeMs } = await downloadAndEncodeAudio(url);
+  const { dataUrl, downloadMs, encodeMs } = await downloadAndEncodeAudio(
+    getSecureAudioUrl(url, baseUrl),
+  );
   const totalMs = Math.round(performance.now() - tTotal);
   return {
     dataUrl,

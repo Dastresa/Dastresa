@@ -94,7 +94,7 @@ npm run pack:firefox    # AMO → release/dastresa-firefox-<version>.zip
 
 ### Local Persian TTS configuration (optional)
 
-Copy `.env.example` to `.env.local` (gitignored) and set `VITE_PERSIAN_TTS_URL`, `VITE_PERSIAN_TTS_USER`, and `VITE_PERSIAN_TTS_PASS` before `npm run build` (or configure overrides in extension `secrets` storage). Without it, TTS falls back to on-device browser voices.
+Configure an HTTPS endpoint and account in the extension’s local `secrets` storage at runtime. Never supply account credentials at build time: a browser extension bundle is readable by its users. The Persian TTS client blocks redirects and requires audio to come from the same HTTPS origin. If a valid configuration is unavailable, the reader falls back to on-device browser voices.
 
 ```bash
 npm run dev

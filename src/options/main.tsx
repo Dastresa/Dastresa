@@ -1,11 +1,9 @@
 import { StrictMode, useCallback, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { UiChrome } from '@/core/settings';
-import {
-  openOnboardingPage,
-  resetOnboarding,
-} from '@/features/onboarding/onboarding-storage';
+import { openOnboardingPage, resetOnboarding } from '@/features/onboarding/onboarding-storage';
 import { SettingsForm } from '@/features/settings/components/SettingsForm';
+import { FirefoxDataConsent } from './FirefoxDataConsent';
 import { useSettingsStore } from '@/shared/hooks/useSettingsStore';
 import { t } from '@/shared/i18n/messages';
 import { ChromeToggle, PublisherCredit } from '@/shared/ui';
@@ -55,12 +53,7 @@ function OptionsApp() {
   }
 
   return (
-    <main
-      className="dastresa-options"
-      data-chrome={uiChrome}
-      dir={dir}
-      lang={locale}
-    >
+    <main className="dastresa-options" data-chrome={uiChrome} dir={dir} lang={locale}>
       <div className="opt-shell">
         <header className="opt-header">
           <div className="opt-top">
@@ -79,11 +72,7 @@ function OptionsApp() {
           </div>
           <p className="opt-subtitle">{t(locale, 'optionsSubtitle')}</p>
           <div className="opt-actions">
-            <button
-              type="button"
-              className="opt-secondary"
-              onClick={() => void replayTour()}
-            >
+            <button type="button" className="opt-secondary" onClick={() => void replayTour()}>
               {t(locale, 'tourReplay')}
             </button>
           </div>
@@ -91,6 +80,7 @@ function OptionsApp() {
 
         <p className="opt-hint">{t(locale, 'instantApply')}</p>
 
+        <FirefoxDataConsent locale={locale} />
         <SettingsForm />
 
         <p className="opt-tagline">{t(locale, 'tagline')}</p>

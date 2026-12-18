@@ -38,8 +38,13 @@ This data stays on your device unless you sync browser settings through your own
 When **Speech engine** is set to the Persian neural voice (default when configured), short excerpts of page text you choose to hear (along with upcoming lines pre-buffered for gapless playback when reading or opening the toolbar / enabling auto-read) are sent to the configured TTS server strictly to synthesize and download audio, then played locally.
 
 - **Local audio cache:** Synthesized audio bytes are cached locally in the extension's background **IndexedDB** using a one-way **SHA-256** hash of `(text + TTS parameters)` (up to 500 entries / 50 MB / 30-day TTL). **Raw page text is not stored in this cache.**
-- **No profiling or tracking:** Requests are used solely to return synthesized audio and are not tied to user accounts or browsing history.
+- **Service authentication:** If a private Persian TTS service is configured, the extension uses the locally configured service username and password to sign in to that service over HTTPS. The extension rejects redirects and does not put credentials in the extension package. This is not a Dastresa user account.
+- **No profiling or tracking by Dastresa:** The extension does not maintain a history of the pages you visit.
 - **Offline mode:** You can switch **Speech engine** to **Browser voices** anytime (100% on-device, zero network requests).
+
+### Firefox consent
+
+Offline reading and browser voices require no data transmission permission. Firefox users can grant or revoke optional permissions in Dastresa Settings or the browser’s add-ons manager. Online summary and speech require permission for website content; authenticated providers additionally require permission for authentication information. Without the necessary permission, the extension does not send the request. Online speech falls back to browser voices.
 
 ## What we do not collect
 
@@ -47,7 +52,7 @@ Dastresa’s extension code does **not**:
 
 - Run analytics or advertising trackers
 - Record the websites you visit to a Dastresa backend
-- Upload passwords or form data
+- Read or upload passwords or form data from the websites you visit
 - Require an account
 - Use remote AI for summarization unless you opt into Summary features
 

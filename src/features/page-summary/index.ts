@@ -7,8 +7,7 @@ import type { AppLocale } from '@/shared/i18n/messages';
 import { t } from '@/shared/i18n/messages';
 
 type SummarizeResponse =
-  | { ok: true; summary: string }
-  | { ok: false; error: string; code?: string };
+  { ok: true; summary: string } | { ok: false; error: string; code?: string };
 
 export class PageSummaryFeature implements IFeature {
   readonly id = FEATURE_IDS.PAGE_SUMMARY;
@@ -66,21 +65,25 @@ export class PageSummaryFeature implements IFeature {
       if (!response?.ok) {
         const code = response && 'code' in response ? response.code : undefined;
         const message =
-          code === 'missing_api_key'
-            ? t(locale, 'summaryNeedKey')
-            : code === 'rate_limited'
-              ? t(locale, 'summaryRateLimited')
-              : code === 'text_too_short'
-                ? t(locale, 'summaryTextTooShort')
-                : code === 'server_misconfigured'
-                  ? t(locale, 'summaryServerError')
-                  : code === 'offline' ||
-                      /failed to fetch|networkerror|load failed/i.test(
-                        (response && 'error' in response ? response.error : '') || '',
-                      )
-                    ? t(locale, 'summaryOffline')
-                    : (response && 'error' in response ? response.error : null) ||
-                      t(locale, 'summaryFailed');
+          code === 'firefox_data_consent_required'
+            ? locale === 'fa'
+              ? 'برای خلاصه‌سازی آنلاین، مجوز لازم را در تنظیمات حریم خصوصی دسترسا بدهید.'
+              : 'Allow the required data permissions in Dastresa privacy settings to use online summaries.'
+            : code === 'missing_api_key'
+              ? t(locale, 'summaryNeedKey')
+              : code === 'rate_limited'
+                ? t(locale, 'summaryRateLimited')
+                : code === 'text_too_short'
+                  ? t(locale, 'summaryTextTooShort')
+                  : code === 'server_misconfigured'
+                    ? t(locale, 'summaryServerError')
+                    : code === 'offline' ||
+                        /failed to fetch|networkerror|load failed/i.test(
+                          (response && 'error' in response ? response.error : '') || '',
+                        )
+                      ? t(locale, 'summaryOffline')
+                      : (response && 'error' in response ? response.error : null) ||
+                        t(locale, 'summaryFailed');
         this.overlay.showError(this.ctx.document, locale, dir, content.title, message);
         this.ctx.bus.emit(EVENTS.SUMMARY_FAILED, { message });
         return;

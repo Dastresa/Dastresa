@@ -24,7 +24,7 @@ Outputs:
 - Adds `browser_specific_settings.gecko.id` = `dastresa-extension@najino.com`
 - Sets `strict_min_version` = `140.0` (needed for `data_collection_permissions`)
 - Sets `gecko_android.strict_min_version` = `142.0`
-- Sets `gecko.data_collection_permissions.required` = `["none"]` (AMO data-consent; offline tool)
+- Sets required data to none for the offline core and declares optional `websiteContent` and `authenticationInfo`. The Settings page lets users grant or revoke these through Firefox, and the background checks current grants before online summary or speech requests.
 - Replaces Chrome `background.service_worker` with Firefox `background.scripts` (event page)
 - Removes `minimum_chrome_version`
 
