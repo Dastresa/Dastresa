@@ -10,6 +10,14 @@ This policy describes how Dastresa handles information. It is written for Chrome
 
 Dastresa is an **offline-first accessibility tool**. It does **not** collect personal browsing data, does **not** track or log the websites you visit, and does **not** sell data. Visual reading tools and browser speech run entirely on your device; when you use **Persian Neural TTS** or **Page Summary**, only the specific text excerpt you choose to read or summarize is sent to generate the audio or summary.
 
+## Security and data permissions in the GitHub v1.3.1 packages
+
+The optional private Persian speech client accepts only HTTPS endpoints and refuses redirects. The distributed extension does not include private speech-service credentials. If the configured service requires authentication, the extension sends the locally configured login details only to that service over HTTPS. Online speech and summaries can involve sending selected page text, as described below. Browser voices do not send text to the private service.
+
+In Firefox, website content and authentication data are optional permissions, requested only for features that need them. You can manage those permissions in extension Settings. Offline reading tools do not require either permission.
+
+These changes apply to the [GitHub v1.3.1 packages](https://github.com/Dastresa/Dastresa/releases/tag/v1.3.1). They do not describe an update to either browser store.
+
 ## What Dastresa does
 
 On websites you visit (after you enable it), Dastresa can:

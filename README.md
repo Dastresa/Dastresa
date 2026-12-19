@@ -25,7 +25,13 @@ This is **not** a screen reader. Visual reading tools (themes, zoom, reader, foc
 > Brand, store copy, and privacy: [`docs/BRAND.md`](docs/BRAND.md) · [`docs/STORE_LISTING.md`](docs/STORE_LISTING.md) · [`docs/PRIVACY.md`](docs/PRIVACY.md)  
 > Release steps: [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) · Firefox/AMO: [`docs/FIREFOX_RELEASE.md`](docs/FIREFOX_RELEASE.md)
 
-**Current version:** `1.3.0`
+**Latest GitHub release:** [v1.3.1 for Chrome and Firefox](https://github.com/Dastresa/Dastresa/releases/tag/v1.3.1). Download the browser-specific ZIP under **Assets**. These packages are separate from Chrome Web Store and Mozilla Add-ons; this release does not update either listing.
+
+### Security in v1.3.1
+
+- The optional private Persian speech service requires HTTPS. The extension refuses HTTP and redirects for this service, and does not bundle service credentials. Browser voices remain available without sending text to that service.
+- On Firefox, online features require optional data permissions that can be managed in Settings. Offline reading tools do not require those permissions.
+- If you previously used real private speech-service credentials over HTTP or included them in a distributed build, rotate or revoke them. This is a precaution, not a claim of unauthorized access.
 
 ## Features
 
@@ -94,7 +100,7 @@ npm run pack:firefox    # AMO → release/dastresa-firefox-<version>.zip
 
 ### Local Persian TTS configuration (optional)
 
-Copy `.env.example` to `.env.local` (gitignored) and set `VITE_PERSIAN_TTS_URL`, `VITE_PERSIAN_TTS_USER`, and `VITE_PERSIAN_TTS_PASS` before `npm run build` (or configure overrides in extension `secrets` storage). Without it, TTS falls back to on-device browser voices.
+For v1.3.1, configure an HTTPS speech endpoint and any required service credentials at runtime in the extension’s local configuration. Do not put credentials in build variables or distributed ZIPs. If no valid endpoint is configured, use browser voices. For a source build that includes these safeguards, use the [v1.3.1 tag](https://github.com/Dastresa/Dastresa/tree/v1.3.1), not an older checkout.
 
 ```bash
 npm run dev

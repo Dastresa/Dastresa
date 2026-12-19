@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 - Security update - 2026-12-18
+
+- Enforced HTTPS and refused redirects for the optional private Persian speech service; removed build-time service credentials from the packages.
+- Added optional Firefox data permissions for online features; offline reading does not require those permissions.
+- Published [Chrome and Firefox ZIPs in the Dastresa organization](https://github.com/Dastresa/Dastresa/releases/tag/v1.3.1). Browser store listings are separate.
+
 ## 1.3.0 — Persian Neural TTS & Gapless Reading — 2026-12-12
 
 ### Text-to-Speech & Audio Pipeline
